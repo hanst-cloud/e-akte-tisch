@@ -209,3 +209,19 @@ button.bm-wahl:hover { background: #fdf3a7; }
 .mitnehmen-info b { display: block; margin-bottom: 4px; }
 .mitnehmen-info .ok { color: #1f7a33; } .mitnehmen-info .wartet { color: #a5650a; }
 .mitnehmen-info button { margin-top: 8px; font: inherit; padding: 5px 10px; border-radius: 4px; border: 1px solid #c9bd94; background: #fff; cursor: pointer; }
+
+/* dritte Ebene „unter dem Teppich“ und Reiter als Ablageziel */
+.reiter button.teppich-reiter { margin-left: auto; background: #5a4a3a; font-style: italic; }
+.reiter button.ziel { outline: 3px solid #f1c40f; outline-offset: -3px; background: #7a6a3a; }
+
+/* Eingang (lose PDFs im Akten-Ordner) und NEU-Marke */
+.eingang { position: fixed; right: 16px; top: 70px; z-index: 45; width: 380px; max-height: 60vh; overflow: auto;
+  background: #fff8d6; color: #333; border-radius: 10px; box-shadow: 0 8px 26px rgba(0,0,0,.4); padding: 12px 14px; font-size: 14px; }
+.eingang .eg-zeile { border-top: 1px solid #e6d9a0; margin-top: 8px; padding-top: 8px; }
+.eingang .eg-name { font-weight: 600; word-break: break-word; }
+.eingang .eg-was { color: #777; }
+.eingang select { max-width: 100%; margin: 6px 0; font-size: 13px; }
+.eingang button { margin: 2px 6px 2px 0; padding: 6px 10px; border-radius: 6px; border: 1px solid #b9a35a; background: #fff; cursor: pointer; }
+.eingang button.haupt { background: #f1c40f; border-color: #c9a20a; font-weight: 700; }
+.neu-marke { position: absolute; top: 6px; right: 6px; z-index: 3; background: #e74c3c; color: #fff; font: 700 12px/1 sans-serif;
+  padding: 4px 6px; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.4); }

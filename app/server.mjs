@@ -2,7 +2,7 @@
 // Liefert die Oberfläche, die PDFs einer Akte und speichert den Tischzustand (tisch.json im Aktenordner).
 // Nur auf diesem Rechner erreichbar (127.0.0.1).
 import http from 'node:http';
-import { readFile, writeFile, readdir, stat, mkdir, rename } from 'node:fs/promises';
+import { readFile, writeFile, readdir, stat, mkdir, rename, rm, copyFile, unlink } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { join, resolve, relative, extname, dirname, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,22 +53,116 @@ async function istPdfOrdner(ordner) {
   return e.some((x) => x.isFile() && extname(x.name).toLowerCase() === '.pdf');
 }
 
-// Neue Akte aus einer PDF: eigener Ordner unter <Akten>\Eingang; Gesamtakte mit Inhaltsverzeichnis wird gleich zerlegt.
+// Neue Akte aus einer PDF: eigener Ordner <Akten>\<Name> (Original unsichtbar in .original\);
+// Gesamtakte mit Inhaltsverzeichnis wird gleich in Schriftsätze und Anlagen zerlegt.
 async function neueAkte(name, daten) {
-  const ordner = join(AKTEN, 'Eingang', name.replace(/\.pdf$/i, ''));
-  await mkdir(ordner, { recursive: true });
-  await writeFile(join(ordner, name), daten);
+  const stamm = name.replace(/\.pdf$/i, '').replace(/\s*\(\d+\)$/, '').replace(/[<>:"/\\|?*]/g, ' ').trim().slice(0, 90) || 'Akte'; // „…(1)“ von RA-MICRO weg
+  let ordner = join(AKTEN, stamm);
+  for (let i = 2; await stat(ordner).then(() => true, () => false); i++) ordner = join(AKTEN, `${stamm} (${i})`);
+  const original = join(ordner, '.original', name);
+  await mkdir(dirname(original), { recursive: true });
+  await writeFile(original, daten);
+  let zerlegt = false;
   if ((await liesGliederung(daten)).eintraege.length > 1) {
-    const neu = await zerlege(join(ordner, name), ordner);
-    return { akte: relative(AKTEN, neu).split(sep).join('/'), zerlegt: true, neueAkte: true };
+    const teile = await zerlege(original, join(ordner, '.original'));
+    for (const n of await readdir(teile)) await rename(join(teile, n), join(ordner, n));
+    await rm(teile, { recursive: true, force: true });
+    zerlegt = true;
+  } else await copyFile(original, join(ordner, name));
+  return { akte: relative(AKTEN, ordner).split(sep).join('/'), zerlegt, neueAkte: true };
+}
+
+// ---------- Eingang: PDFs, die Hans (z. B. aus RA-MICRO) lose in den Akten-Ordner legt ----------
+const zz = (n) => String(n).padStart(2, '0');
+const jetztPraefix = () => { const j = new Date(); return `${j.getFullYear()}-${zz(j.getMonth() + 1)}-${zz(j.getDate())} ${zz(j.getHours())}.${zz(j.getMinutes())} `; };
+const aktenNr = (t) => (/^(\d{1,4})[-_/](\d{2})(?![\d-])/.exec(t.trim()) ?? []).slice(1, 3).join('/'); // „72-26_…“ → „72/26“ (RA-MICRO-Dateinamen)
+async function frei(pfad) { const st = pfad.replace(/\.pdf$/i, ''); let p = pfad; for (let i = 2; await stat(p).then(() => true, () => false); i++) p = `${st} (${i}).pdf`; return p; }
+async function verschiebe(von, nach) { await mkdir(dirname(nach), { recursive: true }); try { await rename(von, nach); } catch { await copyFile(von, nach); await unlink(von); } }
+
+async function eingangListe() {
+  const liste = [];
+  for (const e of await readdir(AKTEN, { withFileTypes: true }).catch(() => [])) {
+    if (!e.isFile() || extname(e.name).toLowerCase() !== '.pdf') continue;
+    const pfad = join(AKTEN, e.name);
+    const s = await stat(pfad);
+    if (Date.now() - s.mtimeMs < 4000) continue; // wird vielleicht noch geschrieben
+    let g = { seiten: 0, eintraege: [] };
+    try { g = await liesGliederung(await readFile(pfad)); } catch { /* defekt oder gesperrt */ }
+    const teile = g.eintraege.reduce((n, x) => n + 1 + x.kinder.length, 0);
+    const nr = aktenNr(e.name);
+    const passend = nr ? (await listeAkten()).filter((a) => a.id.split('/').some((t) => aktenNr(t) === nr)).map((a) => a.id) : [];
+    liste.push({ datei: e.name, seiten: g.seiten, teile, passend,
+      // Vorschlag: zur Akte mit derselben Aktennummer; sonst viele Teile = ganze Prozessakte → neue Akte
+      vorschlag: passend.length ? 'akte' : teile > 8 ? 'neu' : 'akte' });
   }
-  return { akte: relative(AKTEN, ordner).split(sep).join('/'), zerlegt: false, neueAkte: true };
+  return liste;
+}
+
+// Automatik (Hans 11.12.2026: „in denselben Ordner hineinlegen“, Dateinamen aus RA-MICRO beginnen mit der Aktennummer):
+// - Aktennummer passt zu genau einer Akte und höchstens 8 Teile → von selbst in diese Akte (NEU-Marke);
+// - keine passende Akte und mehr als 8 Teile (ganze Prozessakte) → von selbst neue Akte;
+// - alles andere (z. B. ganze Akte erneut exportiert) → Hinweis am Tisch, Hans entscheidet mit einem Klick.
+const eingangErledigt = []; // { datei, akte, neueAkte, zeit } – die Oberfläche lädt danach neu
+let eingangLaeuft = false;
+async function eingangAutomatik() {
+  if (eingangLaeuft) return; eingangLaeuft = true;
+  try {
+    for (const e of await eingangListe()) {
+      let r = null;
+      if (e.passend.length === 1 && e.teile <= 8) r = await eingangUebernehmen(e.datei, e.passend[0]);
+      else if (!e.passend.length && e.teile > 8) r = await eingangUebernehmen(e.datei, null);
+      if (r) { eingangErledigt.push({ datei: e.datei, akte: r.akte, neueAkte: !!r.neueAkte, zeit: Date.now() }); console.log('Eingang:', e.datei, '→', r.akte); }
+    }
+  } catch (err) { console.error('Eingang:', err.message); } finally { eingangLaeuft = false; }
+  while (eingangErledigt.length && Date.now() - eingangErledigt[0].zeit > 10 * 60 * 1000) eingangErledigt.shift();
+}
+
+/** Lose PDF aus dem Eingang übernehmen: als neue Akte oder in eine bestehende Akte (mit Anlagen, falls Inhaltsverzeichnis). */
+async function eingangUebernehmen(datei, zielAkte) {
+  const pfad = innerhalb(AKTEN, basename(datei));
+  const daten = await readFile(pfad);
+  if (zielAkte == null) {
+    const r = await neueAkte(basename(datei), daten);
+    await verschiebe(pfad, join(AKTEN, '.e-akte-tisch', 'eingang-erledigt', jetztPraefix() + basename(datei)));
+    return r;
+  }
+  const ordner = innerhalb(AKTEN, zielAkte);
+  const zustand = await liesZustand(ordner); zustand.dokumente ??= {};
+  const praefix = jetztPraefix(), neu = [];
+  const g = await liesGliederung(daten);
+  if (g.eintraege.length > 0 && g.eintraege.reduce((n, x) => n + 1 + x.kinder.length, 0) > 1) {
+    // Schriftsatz mit Anlagen: zerlegen, Teile mit Datum vorn in die Akte, Anlagen an ihren Schriftsatz hängen
+    const tmp = join(AKTEN, '.e-akte-tisch', 'tmp-' + Date.now());
+    await mkdir(tmp, { recursive: true });
+    await writeFile(join(tmp, basename(datei)), daten);
+    const teile = await zerlege(join(tmp, basename(datei)), tmp);
+    const t = JSON.parse(await readFile(join(teile, 'tisch.json'), 'utf8'));
+    const umbenannt = new Map();
+    for (const [n, info] of Object.entries(t.dokumente)) {
+      const ziel = await frei(join(ordner, praefix + (info.bezeichnung ?? n.replace(/^\d+(-\d+)?\s*/, '')).replace(/[<>:"/\\|?*]/g, ' ').slice(0, 90).trim() + '.pdf'));
+      await verschiebe(join(teile, n), ziel); umbenannt.set(n, basename(ziel));
+    }
+    for (const [n, info] of Object.entries(t.dokumente)) {
+      const neuName = umbenannt.get(n);
+      zustand.dokumente[neuName] = { bezeichnung: info.bezeichnung, parent: info.parent ? umbenannt.get(info.parent) ?? null : null, neu: true };
+      neu.push(neuName);
+    }
+    await rm(tmp, { recursive: true, force: true });
+  } else {
+    const ziel = await frei(join(ordner, /^\d{4}-\d{2}-\d{2}/.test(basename(datei)) ? basename(datei) : praefix + basename(datei)));
+    await writeFile(ziel, daten);
+    zustand.dokumente[basename(ziel)] = { parent: null, neu: true };
+    neu.push(basename(ziel));
+  }
+  await schreibZustand(ordner, zustand);
+  await verschiebe(pfad, join(ordner, '.nachgereicht', basename(datei))); // Original bleibt (unsichtbar) bei der Akte
+  return { akte: zielAkte, neu };
 }
 
 async function listeAkten() {
   const ergebnis = [];
   async function lauf(ordner, tiefe) {
-    if (await istPdfOrdner(ordner)) {
+    if (ordner !== AKTEN && await istPdfOrdner(ordner)) {
       const rel = relative(AKTEN, ordner).split(sep).join('/');
       ergebnis.push({ id: rel, name: rel === '' ? basename(AKTEN) : rel.replaceAll('/', ' › ') });
     }
@@ -173,6 +267,11 @@ const server = http.createServer(async (req, res) => {
       const neu = await zerlege(innerhalb(ordner, q('datei')), ordner);
       return json(res, 200, { akte: relative(AKTEN, neu).split(sep).join('/') });
     }
+    if (url.pathname === '/api/eingang' && req.method === 'GET') return json(res, 200, { offen: await eingangListe(), erledigt: eingangErledigt });
+    if (url.pathname === '/api/eingang' && req.method === 'POST') {
+      const ziel = q('ziel'); // Akten-ID oder „neu“
+      return json(res, 200, await eingangUebernehmen(q('datei') ?? '', ziel === 'neu' ? null : ziel));
+    }
     if (url.pathname === '/api/ablegen' && req.method === 'POST') {
       // einzelnes Dokument nachträglich in die geöffnete Akte legen (Name bekommt vorn Datum und Uhrzeit, wie aus der E-Akte)
       const ordner = innerhalb(AKTEN, q('akte') ?? '');
@@ -254,6 +353,7 @@ function starteAbgleich() { abgleichen(ORT); }
 let baldTimer = null;
 function bald() { clearTimeout(baldTimer); baldTimer = setTimeout(starteAbgleich, 5000); }
 setTimeout(starteAbgleich, 3000);
+setInterval(eingangAutomatik, 8000); setTimeout(eingangAutomatik, 2000);
 // Laptop: alle 2 Minuten (im Kanzleinetz hin und zurück), Kanzleirechner: alle 10 Minuten nur Stand melden
 setInterval(starteAbgleich, (ORT.rolle === 'laptop' ? 2 : 10) * 60 * 1000);
 

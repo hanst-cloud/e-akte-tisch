@@ -69,7 +69,7 @@ async function ladeAktenliste(wunsch) {
   const sel = $('akte');
   sel.innerHTML = '';
   for (const a of r.akten) sel.add(new Option(a.name, a.id));
-  if (!r.akten.length) { zeigeHinweis(`Noch keine Akte da.<br>Ziehen Sie ein PDF der Prozessakte hierher<br>oder legen Sie PDFs in den Ordner<br><b>${r.ordner}</b>.`); return; }
+  if (!r.akten.length) { pruefeEingang(); zeigeHinweis(`Noch keine Akte da.<br>Ziehen Sie ein PDF der Prozessakte hierher<br>oder legen Sie PDFs in den Ordner<br><b>${r.ordner}</b>.`); return; }
   const id = wunsch ?? localStorage.getItem('akte');
   sel.value = r.akten.some((a) => a.id === id) ? id : r.akten[0].id;
   await oeffneAkte(sel.value);
@@ -77,14 +77,16 @@ async function ladeAktenliste(wunsch) {
 async function oeffneAkte(id) {
   akte = await (await fetch(`/api/akte?id=${encodeURIComponent(id)}`)).json();
   localStorage.setItem('akte', id);
-  aktiverTisch = z().aktiverTisch && (z().aktiverTisch === 'haupt' || akte.dokumente.some((d) => d.datei === z().aktiverTisch)) ? z().aktiverTisch : 'haupt';
+  aktiverTisch = z().aktiverTisch && (z().aktiverTisch === 'haupt' || z().aktiverTisch === TEPPICH || akte.dokumente.some((d) => d.datei === z().aktiverTisch)) ? z().aktiverTisch : 'haupt';
   z().offeneTische = (z().offeneTische ?? []).filter((t) => akte.dokumente.some((d) => d.datei === t));
-  zeichneReiter(); zeichneTisch(); zeigeMitnehmenKnopf?.(); if ($('mitnehmen-info') && !$('mitnehmen-info').hidden) $('mitnehmen-info').hidden = true;
+  zeichneReiter(); zeichneTisch(); pruefeEingang(); zeigeMitnehmenKnopf?.(); if ($('mitnehmen-info') && !$('mitnehmen-info').hidden) $('mitnehmen-info').hidden = true;
 }
 
 // ---------- Reiter ----------
 const dokument = (datei) => akte.dokumente.find((d) => d.datei === datei);
-const anlagenVon = (datei) => akte.dokumente.filter((d) => d.art === 'anlage' && d.parent === datei);
+const unterTeppich = (d) => !!z().dokumente?.[d.datei]?.teppich; // dritte Ebene: weggelegt, nicht gelöscht
+const anlagenVon = (datei) => akte.dokumente.filter((d) => d.art === 'anlage' && d.parent === datei && !unterTeppich(d));
+const TEPPICH = 'teppich';
 function zeichneReiter() {
   const nav = $('reiter'); nav.innerHTML = '';
   const knopf = (text, id, schliessbar) => {
@@ -100,11 +102,33 @@ function zeichneReiter() {
     nav.append(b);
   };
   knopf('Arbeitstisch', 'haupt', false);
-  for (const t of z().offeneTische ?? []) knopf('Anlagen ' + (dokument(t)?.titel ?? t), t, true);
+  for (const t of (z().offeneTische ?? []).filter((t) => t !== TEPPICH)) knopf('Anlagen ' + (dokument(t)?.titel ?? t), t, true);
+  const n = akte.dokumente.filter(unterTeppich).length;
+  knopf(`🧹 Unter dem Teppich${n ? ' (' + n + ')' : ''}`, TEPPICH, false);
+  const t = nav.lastElementChild; t.classList.add('teppich-reiter');
+  t.title = 'Blätter, die Sie hierher ziehen, verschwinden vom Tisch, bleiben aber in der Akte. Zurückholen: Blatt auf „Arbeitstisch“ ziehen.';
+  // Reiter sind Ziele zum Hinziehen
+  nav.querySelectorAll('button').forEach((b, i) => { b.dataset.ziel = i === 0 ? 'haupt' : b === t ? TEPPICH : (z().offeneTische ?? []).filter((x) => x !== TEPPICH)[i - 1]; });
+}
+/** Blatt auf einen anderen Tisch legen: 'haupt', TEPPICH oder Dateiname eines Schriftsatzes (dann Anlage) */
+async function verlegeBlatt(datei, ziel) {
+  const s = dz(datei), d = dokument(datei);
+  if (ziel === TEPPICH) { if (s.teppich) return; s.teppich = true; }
+  else {
+    if (ziel === datei) return;
+    if (ziel !== 'haupt' && anlagenVon(datei).length) { alert('Ein Schriftsatz mit eigenen Anlagen kann keine Anlage werden.'); return; }
+    const neuParent = ziel === 'haupt' ? null : ziel;
+    if (!s.teppich && (d.art === 'anlage' ? d.parent : null) === neuParent) return;
+    delete s.teppich; s.parent = neuParent;
+  }
+  delete s.x; delete s.y; // auf dem neuen Tisch frei hinlegen
+  clearTimeout(speicherTimer);
+  await fetch(`/api/zustand?akte=${encodeURIComponent(akte.id)}`, { method: 'PUT', body: JSON.stringify(z()) });
+  await oeffneAkte(akte.id);
 }
 function wechsleTisch(id) {
   aktiverTisch = id; z().aktiverTisch = id;
-  if (id !== 'haupt' && !(z().offeneTische ??= []).includes(id)) z().offeneTische.push(id);
+  if (id !== 'haupt' && id !== TEPPICH && !(z().offeneTische ??= []).includes(id)) z().offeneTische.push(id);
   speichern(); zeichneReiter(); zeichneTisch(); $('tisch').scrollTo(0, 0);
 }
 function schliesseTisch(id) {
@@ -117,7 +141,8 @@ function schliesseTisch(id) {
 // ---------- Der Tisch ----------
 function zeigeHinweis(html) { const h = $('hinweis'); h.innerHTML = html; h.hidden = !html; }
 function blaetterAufTisch() {
-  return aktiverTisch === 'haupt' ? akte.dokumente.filter((d) => d.art !== 'anlage') : anlagenVon(aktiverTisch);
+  if (aktiverTisch === TEPPICH) return akte.dokumente.filter(unterTeppich);
+  return aktiverTisch === 'haupt' ? akte.dokumente.filter((d) => d.art !== 'anlage' && !unterTeppich(d)) : anlagenVon(aktiverTisch);
 }
 function legeAus(docs, nurFehlende) {
   const g = groesse();
@@ -136,7 +161,7 @@ function legeAus(docs, nurFehlende) {
 function zeichneTisch() {
   const platte = $('platte'); platte.innerHTML = '';
   const docs = blaetterAufTisch();
-  zeigeHinweis(docs.length ? '' : (aktiverTisch === 'haupt' ? 'Diese Akte ist leer.' : 'Zu diesem Schriftsatz gibt es keine Anlagen.'));
+  zeigeHinweis(docs.length ? '' : (aktiverTisch === 'haupt' ? 'Diese Akte ist leer.' : aktiverTisch === TEPPICH ? 'Unter dem Teppich liegt nichts.<br><br>Ziehen Sie ein Blatt auf diesen Reiter, um es wegzulegen. Es bleibt in der Akte und kann jederzeit zurück: Blatt auf „Arbeitstisch“ ziehen.' : 'Zu diesem Schriftsatz gibt es keine Anlagen.'));
   // Gesamtakte mit Inhaltsverzeichnis, noch nicht zerlegt? Dann gleich anbieten.
   if (aktiverTisch === 'haupt' && docs.length === 1 && docs[0].gliederung > 1) {
     zeigeHinweis(`Das ist eine ganze Prozessakte in einer Datei (${docs[0].seiten} Seiten, ${docs[0].gliederung} Dokumente im Inhaltsverzeichnis).<br><br>
@@ -164,6 +189,7 @@ function baueBlatt(d, g) {
   if (d.seiten > 1) papier.insertAdjacentHTML('beforeend', '<div class="stapel s2"></div><div class="stapel s1"></div>');
   const canvas = document.createElement('canvas'); canvas.style.position = 'relative';
   papier.append(canvas);
+  if (s.neu) papier.insertAdjacentHTML('beforeend', '<div class="neu-marke" title="Nachgereicht – verschwindet nach dem ersten Aufschlagen">NEU</div>');
   const seite = s.seite ?? 1;
   vorschau(canvas, d.datei, seite, b);
   // Markierungen und Notizen der obenliegenden Seite auch auf dem kleinen Blatt zeigen
@@ -227,7 +253,11 @@ function ziehbar(el, griff, d) {
     const start = { x: e.clientX, y: e.clientY, sx: s.x, sy: s.y };
     let gezogen = false;
     griff.setPointerCapture(e.pointerId);
+    const letzte = { x: e.clientX, y: e.clientY };
     const bewegen = (m) => {
+      letzte.x = m.clientX; letzte.y = m.clientY;
+      const ueber = document.elementsFromPoint(m.clientX, m.clientY).find((x) => x.matches?.('.reiter button'));
+      document.querySelectorAll('.reiter button').forEach((b) => b.classList.toggle('ziel', b === ueber));
       const dx = m.clientX - start.x, dy = m.clientY - start.y;
       if (!gezogen && Math.hypot(dx, dy) < 5) return;
       if (!gezogen) { gezogen = true; el.classList.add('zieht'); el.style.zIndex = 10; }
@@ -237,6 +267,9 @@ function ziehbar(el, griff, d) {
     const los = () => {
       griff.removeEventListener('pointermove', bewegen); griff.removeEventListener('pointerup', los); griff.removeEventListener('pointercancel', los);
       el.classList.remove('zieht'); el.style.zIndex = '';
+      document.querySelectorAll('.reiter button.ziel').forEach((b) => b.classList.remove('ziel'));
+      const reiter = gezogen && document.elementsFromPoint(letzte.x, letzte.y).find((x) => x.matches?.('.reiter button'));
+      if (reiter) { s.x = start.sx; s.y = start.sy; verlegeBlatt(d.datei, reiter.dataset.ziel); return; }
       if (gezogen) speichern(); else oeffneLeser(d, s.seite ?? 1);
     };
     griff.addEventListener('pointermove', bewegen); griff.addEventListener('pointerup', los); griff.addEventListener('pointercancel', los);
@@ -246,6 +279,7 @@ function ziehbar(el, griff, d) {
 // ---------- Aufgeschlagenes Dokument ----------
 async function oeffneLeser(d, seite) {
   leserDok = d; $('leser').hidden = false;
+  if (dz(d.datei).neu) { delete dz(d.datei).neu; speichern(); }
   $('leser-titel').textContent = d.titel;
   $('leser-datei').textContent = d.bezeichnung ?? d.datei;
   $('zerlegen').hidden = !(d.gliederung > 1);
@@ -253,10 +287,12 @@ async function oeffneLeser(d, seite) {
   $('herkunft-feld').hidden = d.art === 'anlage';
   // Zuordnung: Arbeitstisch oder Anlage zu …
   const sel = $('zuordnung'); sel.innerHTML = '';
-  sel.add(new Option('dem Arbeitstisch', ''));
-  for (const s of akte.dokumente.filter((x) => x.art !== 'anlage' && x.datei !== d.datei)) sel.add(new Option('Anlagentisch: ' + s.titel + (s.datum ? ' (' + s.datum.split('-').reverse().join('.') + ')' : ''), s.datei));
-  sel.value = d.art === 'anlage' ? d.parent : '';
-  sel.disabled = anlagenVon(d.datei).length > 0; // ein Schriftsatz mit eigenen Anlagen bleibt auf dem Arbeitstisch
+  sel.add(new Option('dem Arbeitstisch', 'haupt'));
+  const mitAnlagen = anlagenVon(d.datei).length > 0; // ein Schriftsatz mit eigenen Anlagen wird keine Anlage
+  if (!mitAnlagen) for (const s of akte.dokumente.filter((x) => x.art !== 'anlage' && x.datei !== d.datei && !unterTeppich(x))) sel.add(new Option('Anlagentisch: ' + s.titel + (s.datum ? ' (' + s.datum.split('-').reverse().join('.') + ')' : ''), s.datei));
+  sel.add(new Option('🧹 unter dem Teppich (weggelegt, nicht gelöscht)', TEPPICH));
+  sel.value = unterTeppich(d) ? TEPPICH : d.art === 'anlage' ? d.parent : 'haupt';
+  sel.disabled = false;
   const pdf = await ladePdf(d.datei);
   d.seiten = pdf.numPages;
   $('seitenzahl').textContent = pdf.numPages; $('seitennr').max = pdf.numPages;
@@ -464,12 +500,8 @@ function zuklappen() {
 }
 async function aendereZuordnung(ziel) {
   const d = leserDok;
-  dz(d.datei).parent = ziel || null;
-  delete dz(d.datei).x; delete dz(d.datei).y; // auf dem neuen Tisch frei hinlegen
-  speichern();
   leserDok = null; $('leser').hidden = true;
-  await fetch(`/api/zustand?akte=${encodeURIComponent(akte.id)}`, { method: 'PUT', body: JSON.stringify(z()) });
-  await oeffneAkte(akte.id);
+  await verlegeBlatt(d.datei, ziel);
 }
 
 // ---------- Zerlegen und Hereinziehen ----------
@@ -787,3 +819,52 @@ $('mitnehmen').onclick = () => { $('farbwahl').hidden = true; if (!$('mitnehmen-
 document.addEventListener('mousedown', (e) => {
   for (const id of ['farbwahl', 'mitnehmen-info']) if (!$(id).hidden && !$(id).contains(e.target) && !e.target.closest('#farbe,#mitnehmen')) $(id).hidden = true;
 });
+
+// ---------- Eingang: PDFs, die lose in den Akten-Ordner gelegt wurden (z. B. aus RA-MICRO nachgereicht) ----------
+let eingangStand = '', eingangGesehen = 0, eingangGesehen0 = false;
+async function pruefeEingang() {
+  let liste = [], erledigt = [];
+  try { const a = await (await fetch('/api/eingang')).json(); liste = a.offen; erledigt = a.erledigt; } catch { return; }
+  // von der Automatik Hereingelegtes: Akte neu laden bzw. neue Akte öffnen
+  const neuSeit = erledigt.filter((x) => x.zeit > eingangGesehen); if (erledigt.length) eingangGesehen = Math.max(eingangGesehen, ...erledigt.map((x) => x.zeit));
+  if (neuSeit.length && eingangGesehen0) {
+    const neueAkte = neuSeit.find((x) => x.neueAkte);
+    if (neueAkte) { await ladeAktenliste(neueAkte.akte); return; }
+    if (akte && neuSeit.some((x) => x.akte === akte.id)) { await oeffneAkte(akte.id); return; }
+  }
+  eingangGesehen0 = true;
+  const box = $('eingang');
+  const stand = JSON.stringify(liste) + (akte?.id ?? '');
+  if (stand === eingangStand) return; eingangStand = stand;
+  if (!liste.length) { box.hidden = true; return; }
+  const akten = [...$('akte').options].map((o) => ({ id: o.value, name: o.text }));
+  let h = '<b>Neu im Akten-Ordner</b>';
+  liste.forEach((e, i) => {
+    const vorschlag = e.passend[0] ?? akte?.id ?? null;
+    const was = e.teile > 1 ? `${e.seiten} Seiten, ${e.teile} Teile` : `${e.seiten} Seite${e.seiten === 1 ? '' : 'n'}`;
+    h += `<div class="eg-zeile"><span class="eg-name">${esc(e.datei)}</span> <span class="eg-was">(${was})</span><br>`;
+    if (akten.length) {
+      h += `<select data-i="${i}" class="eg-akte">${akten.map((a) => `<option value="${esc(a.id)}"${a.id === vorschlag ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`;
+      h += `<button type="button" data-i="${i}" data-wie="akte" class="${e.vorschlag === 'akte' ? 'haupt' : ''}">In diese Akte legen</button>`;
+    }
+    h += `<button type="button" data-i="${i}" data-wie="neu" class="${e.vorschlag === 'neu' || !akten.length ? 'haupt' : ''}">Als neue Akte</button></div>`;
+  });
+  box.innerHTML = h; box.hidden = false;
+  box.querySelectorAll('button').forEach((b) => b.onclick = async () => {
+    const e = liste[b.dataset.i];
+    const ziel = b.dataset.wie === 'neu' ? 'neu' : box.querySelector(`select[data-i="${b.dataset.i}"]`).value;
+    arbeitet(`„${e.datei}“ wird ${ziel === 'neu' ? 'als neue Akte angelegt' : 'in die Akte gelegt'} …`);
+    try {
+      const r = await fetch(`/api/eingang?datei=${encodeURIComponent(e.datei)}&ziel=${encodeURIComponent(ziel)}`, { method: 'POST' });
+      const j = await r.json(); if (!r.ok) throw new Error(j.fehler);
+      eingangStand = '';
+      if (ziel !== 'neu' && akte) { // neu Hereingekommenes auf den Arbeitstisch, frei hingelegt
+        localStorage.setItem('akte', j.akte);
+      }
+      await ladeAktenliste(j.akte);
+    } catch (err) { alert('Das hat nicht geklappt: ' + err.message); }
+    arbeitet(null);
+  });
+}
+setInterval(pruefeEingang, 10000);
+addEventListener('focus', pruefeEingang);
