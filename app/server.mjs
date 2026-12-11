@@ -11,7 +11,7 @@ import { terminAus } from './termin.mjs';
 import { ordneAkte } from './ordnen.mjs';
 import { kopfAus, schriftsatzDocx } from './schriftsatz.mjs';
 import { spawn } from 'node:child_process';
-import { abgleichen, liesAlleStaende, RECHNER } from './abgleich.mjs';
+import { abgleichen, liesAlleStaende, RECHNER, bestimmeOrt, letzterAbgleich } from './abgleich.mjs';
 const EINSTELLUNGEN = () => join(AKTEN, '.e-akte-tisch', 'einstellungen.json');
 const ENTWURF_ORDNER = 'Schriftsätze';
 // Datei mit dem zuständigen Programm (Word) öffnen – Windows über den Explorer, Mac über „open“
@@ -32,9 +32,11 @@ const OEFFENTLICH = join(HIER, 'public');
 const PORT = Number(process.env.PORT ?? 4811);
 const HOST = process.env.HOST ?? '127.0.0.1';
 const GESTARTET = String(Date.now()); // neue Fassung → offene Fenster laden neu
-// Akten liegen im Kanzlei-OneDrive (Entscheidung Hans 10.12.2026), damit Kanzleirechner und Laptop dieselben sehen.
-const ONEDRIVE = process.env.OneDriveCommercial ?? process.env.OneDrive;
-const AKTEN = resolve(process.env.AKTEN_DIR ?? (ONEDRIVE ? join(ONEDRIVE, 'Akten-Tisch Akten') : 'C:/Entwicklung/Testakte'));
+// Akten: Kanzleirechner R:\Dokumente\Kanzlei\E-Akte-Tisch, Laptop R:\Dokumente S-H\E-Akte-Tisch (Hans 11.12.2026),
+// sonst AKTEN_DIR bzw. OneDrive – siehe abgleich.mjs.
+const ORT = bestimmeOrt();
+const AKTEN = ORT.akten;
+await mkdir(AKTEN, { recursive: true });
 
 const TYPEN = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript', '.js': 'text/javascript',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.pfb': 'application/octet-stream',
@@ -163,7 +165,7 @@ const server = http.createServer(async (req, res) => {
       const ordner = innerhalb(AKTEN, q('akte') ?? '');
       const zustand = JSON.parse((await koerper(req, 5 * 1024 * 1024)).toString('utf8'));
       await schreibZustand(ordner, zustand);
-      if (zustand.mitnehmen) setTimeout(starteAbgleich, 500);
+      if (zustand.mitnehmen || ORT.rolle === 'laptop') bald();
       return json(res, 200, { ok: true });
     }
     if (url.pathname === '/api/zerlegen' && req.method === 'POST') {
@@ -205,7 +207,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/mitnehmen' && req.method === 'GET') {
       const id = q('akte') ?? '';
       const staende = (await liesAlleStaende(AKTEN)).map((s) => ({ rechner: s.rechner, name: s.name, hier: s.rechner === RECHNER, ...(s.akten[id] ?? { fehlt: true }) }));
-      return json(res, 200, staende);
+      return json(res, 200, { rolle: ORT.rolle, letzterAbgleich, staende });
     }
     if (url.pathname === '/api/entwuerfe' && req.method === 'GET') return json(res, 200, await entwuerfe(innerhalb(AKTEN, q('akte') ?? '')));
     if (url.pathname === '/api/oeffnen' && req.method === 'POST') {
@@ -248,8 +250,11 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-function starteAbgleich() { abgleichen(AKTEN, listeAkten, liesZustand); }
-setTimeout(starteAbgleich, 5000);
-setInterval(starteAbgleich, 10 * 60 * 1000); // alle 10 Minuten: markierte Akten fest auf diesen Rechner holen
+function starteAbgleich() { abgleichen(ORT); }
+let baldTimer = null;
+function bald() { clearTimeout(baldTimer); baldTimer = setTimeout(starteAbgleich, 5000); }
+setTimeout(starteAbgleich, 3000);
+// Laptop: alle 2 Minuten (im Kanzleinetz hin und zurück), Kanzleirechner: alle 10 Minuten nur Stand melden
+setInterval(starteAbgleich, (ORT.rolle === 'laptop' ? 2 : 10) * 60 * 1000);
 
 server.listen(PORT, HOST, () => console.log(`Akten-Tisch läuft: http://${HOST}:${PORT}  (Akten: ${AKTEN})`));

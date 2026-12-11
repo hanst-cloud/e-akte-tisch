@@ -760,16 +760,22 @@ function zeigeMitnehmenKnopf() {
 async function zeigeMitnehmenInfo() {
   const box = $('mitnehmen-info'); const an = !!z().mitnehmen;
   let h = `<b>${an ? 'Diese Akte wird mitgenommen' : 'Akte für einen Termin mitnehmen?'}</b>`;
-  if (!an) h += 'Dann holt jeder Rechner (z. B. der Laptop) diese Akte fest auf seine Festplatte, sobald er Internet hat. Im Gericht ist sie dann auch ohne Internet da – mit allem, was Sie hier geordnet haben.<br><button type="button" id="mn-an">Ja, mitnehmen</button>';
+  if (!an) h += 'Dann holt der Laptop diese Akte auf seine Festplatte, sobald er im Kanzleinetz ist (spätestens mit der Sicherung um 10 bzw. 16 Uhr). Im Gericht ist sie dann auch ohne Internet da – mit allem, was Sie hier geordnet haben. Was Sie unterwegs schreiben, bringt der Laptop im Büro von selbst zurück.<br><button type="button" id="mn-an">Ja, mitnehmen</button>';
   else {
-    const staende = await (await fetch(`/api/mitnehmen?akte=${encodeURIComponent(akte.id)}`)).json();
-    for (const s of staende) {
-      const zeit = s.geprueft ? new Date(s.geprueft).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
-      h += s.fertig ? `<div class="ok">✔ ${esc(s.name)}: fertig für unterwegs (${s.dateien} Dateien, geprüft ${zeit})</div>`
-        : s.fehlt ? `<div class="wartet">… ${esc(s.name)}: noch nicht geholt – der Rechner muss eingeschaltet sein und Internet haben</div>`
+    const antwort = await (await fetch(`/api/mitnehmen?akte=${encodeURIComponent(akte.id)}`)).json();
+    const staende = antwort.staende ?? antwort;
+    const zeitVon = (t) => t ? new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    for (const s of staende.filter((s) => !s.hier || antwort.rolle === 'laptop')) {
+      if (s.name === 'Kanzleirechner' && antwort.rolle !== 'laptop') continue;
+      h += s.fertig ? `<div class="ok">✔ ${esc(s.name)}: fertig für unterwegs (${s.dateien} Dateien, Stand ${zeitVon(s.geprueft)})</div>`
+        : s.fehlt ? `<div class="wartet">… ${esc(s.name)}: noch nicht geholt – er muss eingeschaltet und im Kanzleinetz sein</div>`
         : `<div class="wartet">… ${esc(s.name)}: holt gerade (${s.fehlend} von ${s.dateien} Dateien fehlen noch)</div>`;
     }
-    if (!staende.some((s) => !s.hier)) h += '<div class="wartet">Der andere Rechner hat sich noch nicht gemeldet. Bitte einschalten und mit dem Internet verbinden.</div>';
+    if (antwort.rolle !== 'laptop' && !staende.some((s) => !s.hier)) h += '<div class="wartet">Der Laptop hat sich noch nicht gemeldet. Er holt die Akte, sobald er eingeschaltet und im Kanzleinetz ist.</div>';
+    if (antwort.rolle === 'laptop' && antwort.letzterAbgleich) {
+      const l = antwort.letzterAbgleich;
+      h += `<div class="${l.quelle === 'kanzleinetz' ? 'ok' : 'wartet'}">${l.quelle === 'kanzleinetz' ? '✔ Mit dem Kanzleirechner abgeglichen' : l.quelle === 'spiegel' ? 'Nicht im Kanzleinetz – Stand aus der letzten Sicherung' : 'Nicht im Kanzleinetz'} (${zeitVon(l.zeit)}). Was Sie hier schreiben, geht im Büro von selbst zum Kanzleirechner.</div>`;
+    }
     h += '<button type="button" id="mn-aus">Nicht mehr mitnehmen</button>';
   }
   box.innerHTML = h; box.hidden = false;
