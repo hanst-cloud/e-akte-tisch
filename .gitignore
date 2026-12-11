@@ -1,0 +1,13 @@
+# Laufzeit (node.exe, 80 MB) wird nicht versioniert – kommt aus C:\Entwicklung\nodejs22 bzw. nodejs.org
+app/laufzeit/
+# Akten liegen nie hier, sondern in OneDrive „Akten-Tisch Akten“ – zur Sicherheit:
+*.pdf
+*.docx
+tisch.json
+.e-akte-tisch/
+node_modules/
+
+# interne Arbeitsnotizen (Claude) – nicht veröffentlichen
+CLAUDE.md
+KONZEPT Hans.md
+Vorbild J-DESK/

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E-Akte-Tisch</title>
+<link rel="stylesheet" href="tisch.css">
+</head>
+<body>
+<header class="leiste">
+  <div class="marke">E-Akte-Tisch</div>
+  <label class="akte-wahl">Akte
+    <select id="akte"></select>
+  </label>
+  <nav class="reiter" id="reiter" aria-label="Tische"></nav>
+  <div class="werkzeuge">
+    <button type="button" id="kleiner" title="Blätter kleiner">Kleiner</button>
+    <button type="button" id="groesser" title="Blätter größer">Größer</button>
+    <button type="button" id="mitnehmen" class="mitnehmen" title="Diese Akte fest auf alle Rechner holen (z. B. Laptop für den Gerichtstermin)">🧳 Mitnehmen</button>
+    <button type="button" id="farbe" title="Farbe des Tisches wählen">🎨 Farbe</button>
+    <button type="button" id="ordnen" title="Blätter wieder ordentlich nebeneinander legen">Ordnen</button>
+  </div>
+</header>
+
+<div class="farbwahl" id="farbwahl" hidden>
+  <div class="fw-kopf">Farbe des Tisches</div>
+  <div class="fw-felder" id="fw-felder"></div>
+  <label class="fw-eigen">Eigene Farbe: <input type="color" id="fw-eigen"></label>
+</div>
+<div class="mitnehmen-info" id="mitnehmen-info" hidden></div>
+<main class="tisch" id="tisch">
+  <div class="platte" id="platte"></div>
+  <div class="hinweis" id="hinweis" hidden></div>
+</main>
+
+<button type="button" class="block" id="block" hidden title="Anklicken zum Aufschlagen und Schreiben">
+  <span class="block-spirale"></span>
+  <span class="block-titel" id="block-titel">Notizblock</span>
+  <span class="block-unter" id="block-unter"></span>
+  <span class="block-linien"></span>
+</button>
+
+<div class="block-menue" id="block-menue" hidden></div>
+<section class="mitschrift" id="mitschrift" hidden aria-label="Mitschrift">
+  <div class="ms-leiste">
+    <div class="ms-titel" id="ms-titel">Notizblock</div>
+    <div class="ms-knoepfe">
+      <button type="button" data-befehl="bold" title="Fett"><b>F</b></button>
+      <button type="button" data-befehl="italic" title="Kursiv"><i>K</i></button>
+      <button type="button" data-befehl="underline" title="Unterstrichen"><u>U</u></button>
+      <button type="button" data-befehl="h3" title="Zwischenüberschrift">Überschrift</button>
+      <button type="button" data-befehl="insertUnorderedList" title="Aufzählung mit Punkten">• Liste</button>
+      <button type="button" data-befehl="insertOrderedList" title="Nummerierte Aufzählung">1. Liste</button>
+      <button type="button" data-befehl="uhrzeit" title="Aktuelle Uhrzeit an der Schreibstelle einfügen">🕑 Uhrzeit</button>
+      <button type="button" data-befehl="drucken" title="Drucken oder als PDF speichern">Drucken</button>
+      <button type="button" id="ms-zu" class="haupt">Zuklappen</button>
+    </div>
+  </div>
+  <div class="ms-mitte"><div class="ms-papier" id="ms-papier" contenteditable="true" spellcheck="true"></div></div>
+  <div class="ms-fuss" id="ms-fuss">Wird bei jeder Eingabe gespeichert.</div>
+</section>
+
+<div class="ablage" id="ablage" hidden><div>PDF hier loslassen – die Akte wird eingelesen</div></div>
+<div class="arbeitet" id="arbeitet" hidden><div id="arbeitet-text">Einen Moment …</div></div>
+
+<section class="leser" id="leser" hidden aria-label="Geöffnetes Dokument">
+  <div class="leser-kopf">
+    <div class="leser-titel">
+      <div class="t" id="leser-titel"></div>
+      <div class="d" id="leser-datei"></div>
+    </div>
+    <div class="leser-knoepfe">
+      <button type="button" id="m-lupe" class="modus" title="Lupe an/aus – mit der Maus über den Text fahren">🔍 Lupe</button>
+      <button type="button" id="m-mark" class="modus" title="Textmarker an/aus – mit gedrückter Maustaste über die Zeile ziehen">🖍 Markieren</button>
+      <span id="mark-farben" class="lz-farben" hidden></span>
+      <button type="button" id="m-notiz" class="modus" title="Notiz anbringen – danach auf die Stelle klicken">📝 Notiz</button>
+      <span class="trenner"></span>
+      <span class="lz-text">Lesezeichen:</span>
+      <span id="lz-farben" class="lz-farben"></span>
+      <button type="button" id="lz-weg" hidden>Lesezeichen entfernen</button>
+      <label class="zuordnung" id="herkunft-feld">Von
+        <select id="herkunft">
+          <option value="eigen">mir (grün)</option>
+          <option value="gegner">der Gegenseite (blau)</option>
+          <option value="gericht">dem Gericht (rot)</option>
+        </select>
+      </label>
+      <label class="zuordnung">Liegt auf
+        <select id="zuordnung"></select>
+      </label>
+      <button type="button" id="zerlegen" hidden>In Schriftsätze und Anlagen zerlegen</button>
+      <button type="button" id="zuklappen" class="haupt">Zuklappen</button>
+    </div>
+  </div>
+  <div class="leser-mitte">
+    <button type="button" class="blaettern" id="zurueck" title="Vorige Seite">‹</button>
+    <div class="seite-rahmen" id="seite-rahmen" title="Anklicken zum Zuklappen">
+      <canvas id="seite"></canvas>
+      <div class="ebene" id="ebene"></div>
+      <div class="lz-reihe gross" id="lz-gross"></div>
+    </div>
+    <button type="button" class="blaettern" id="vor" title="Nächste Seite">›</button>
+  </div>
+  <div class="leser-fuss">
+    Seite <input id="seitennr" type="number" min="1" value="1"> von <span id="seitenzahl">1</span>
+  </div>
+</section>
+
+<div class="lupe" id="lupe" hidden><canvas id="lupe-bild"></canvas><div class="lupe-stufe" id="lupe-stufe"></div></div>
+<div class="pop" id="pop" hidden>
+  <textarea id="pop-text" placeholder="Notiz schreiben …"></textarea>
+  <div class="pop-knoepfe">
+    <button type="button" id="pop-loeschen">Löschen</button>
+    <button type="button" id="pop-fertig" class="haupt">Fertig</button>
+  </div>
+</div>
+
+<script type="module" src="tisch.js"></script>
+</body>
+</html>
