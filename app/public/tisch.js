@@ -490,7 +490,7 @@ addEventListener('dragenter', (e) => {
   if (!e.dataTransfer?.types.includes('Files')) return;
   ablageZaehler++; $('ablage').hidden = false;
   $('ablage').firstElementChild.textContent = akte && $('leser').hidden
-    ? 'PDF hier loslassen – kommt in diese Akte. Auf einem Schriftsatz loslassen: wird dessen Anlage.'
+    ? 'PDF hier loslassen – kommt in diese Akte (auf einem Schriftsatz: wird dessen Anlage). Eine ganze Prozessakte aus RA-MICRO wird eine neue Akte.'
     : 'PDF hier loslassen – die Akte wird eingelesen';
 });
 addEventListener('dragleave', () => { if (--ablageZaehler <= 0) { ablageZaehler = 0; $('ablage').hidden = true; } });
@@ -512,6 +512,7 @@ addEventListener('drop', async (e) => {
       for (const f of pdfs) {
         const r = await fetch(`/api/ablegen?akte=${encodeURIComponent(akte.id)}&name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f });
         const j = await r.json(); if (!r.ok) throw new Error(j.fehler);
+        if (j.neueAkte) { arbeitet(null); await ladeAktenliste(j.akte); return; } // ganze Prozessakte → neue Akte
         (z().dokumente ??= {})[j.datei] = parent ? { parent } : { parent: null, x, y };
         x += 30; y += 30;
       }

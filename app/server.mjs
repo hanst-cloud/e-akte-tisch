@@ -51,6 +51,18 @@ async function istPdfOrdner(ordner) {
   return e.some((x) => x.isFile() && extname(x.name).toLowerCase() === '.pdf');
 }
 
+// Neue Akte aus einer PDF: eigener Ordner unter <Akten>\Eingang; Gesamtakte mit Inhaltsverzeichnis wird gleich zerlegt.
+async function neueAkte(name, daten) {
+  const ordner = join(AKTEN, 'Eingang', name.replace(/\.pdf$/i, ''));
+  await mkdir(ordner, { recursive: true });
+  await writeFile(join(ordner, name), daten);
+  if ((await liesGliederung(daten)).eintraege.length > 1) {
+    const neu = await zerlege(join(ordner, name), ordner);
+    return { akte: relative(AKTEN, neu).split(sep).join('/'), zerlegt: true, neueAkte: true };
+  }
+  return { akte: relative(AKTEN, ordner).split(sep).join('/'), zerlegt: false, neueAkte: true };
+}
+
 async function listeAkten() {
   const ergebnis = [];
   async function lauf(ordner, tiefe) {
@@ -165,6 +177,8 @@ const server = http.createServer(async (req, res) => {
       let name = basename(q('name') ?? 'Dokument.pdf').replace(/[<>:"/\\|?*]/g, '_');
       if (extname(name).toLowerCase() !== '.pdf') return json(res, 400, { fehler: 'Nur PDF-Dateien' });
       const daten = await koerper(req);
+      // Ganze Prozessakte (PDF mit Inhaltsverzeichnis)? Dann wird daraus eine neue Akte, auch wenn eine Akte offen ist.
+      if ((await liesGliederung(daten)).eintraege.length > 1) return json(res, 200, await neueAkte(name, daten));
       if (!/^\d{4}-\d{2}-\d{2}/.test(name)) {
         const j = new Date(); const zz = (n) => String(n).padStart(2, '0');
         name = `${j.getFullYear()}-${zz(j.getMonth() + 1)}-${zz(j.getDate())} ${zz(j.getHours())}.${zz(j.getMinutes())} ${name}`;
@@ -177,16 +191,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/hochladen' && req.method === 'POST') {
       const name = basename(q('name') ?? 'Akte.pdf').replace(/[<>:"/\\|?*]/g, '_');
       if (extname(name).toLowerCase() !== '.pdf') return json(res, 400, { fehler: 'Nur PDF-Dateien' });
-      const daten = await koerper(req);
-      const ordner = join(AKTEN, 'Eingang', name.replace(/\.pdf$/i, ''));
-      await mkdir(ordner, { recursive: true });
-      await writeFile(join(ordner, name), daten);
-      const g = await liesGliederung(daten);
-      if (g.eintraege.length > 1) {
-        const neu = await zerlege(join(ordner, name), ordner);
-        return json(res, 200, { akte: relative(AKTEN, neu).split(sep).join('/'), zerlegt: true });
-      }
-      return json(res, 200, { akte: relative(AKTEN, ordner).split(sep).join('/'), zerlegt: false });
+      return json(res, 200, await neueAkte(name, await koerper(req)));
     }
     if (url.pathname === '/api/einstellungen' && req.method === 'GET') {
       try { return json(res, 200, JSON.parse(await readFile(EINSTELLUNGEN(), 'utf8'))); } catch { return json(res, 200, {}); }
