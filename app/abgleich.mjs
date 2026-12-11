@@ -7,10 +7,16 @@
 //   - im Kanzleinetz (\\KANZLEI-PC\R24 erreichbar): beide Richtungen, alle 2 Minuten – holt die Akten mit „Mitnehmen“,
 //     bringt alles, was auf dem Laptop entstanden ist (Mitschriften, Notizen, Schriftsätze, neue Akten), zurück;
 //   - sonst: holt „Mitnehmen“-Akten aus der Spiegelkopie (nur lesen).
-//   Regel je Datei: die neuere gewinnt (Änderungszeit, 2 s Spielraum); gelöscht wird nie etwas. Eine tisch.json, die
-//   überschrieben wird, kommt vorher nach <Akten>\.e-akte-tisch\alt\. In Word geöffnete Schriftsätze bleiben unberührt.
+//   Regel je Datei: die neuere gewinnt (Änderungszeit, 2 s Spielraum). Eine tisch.json, die überschrieben wird, kommt
+//   vorher nach <Akten>\.e-akte-tisch\alt\. In Word geöffnete Schriftsätze bleiben unberührt.
+//   Löschen (seit 11.12.2026, Hans: die Akten auf dem Tisch sind ohnehin Duplikate aus RA-MICRO): Der Laptop merkt sich in
+//   .e-akte-tisch\abgleich-<RECHNER>.json, was nach dem letzten Abgleich auf beiden Seiten lag. Fehlt davon später eine
+//   Datei auf einer Seite und ist sie auf der anderen unverändert, wird sie dort auch gelöscht; fehlt der ganze
+//   Aktenordner, verschwindet die Akte auch auf der anderen Seite (tisch.json vorher nach alt\). Gelöscht wird nur im
+//   Kanzleinetz; aus der Spiegelkopie wird nur geholt (eine auf dem Laptop gelöschte Datei wird dabei nicht zurückgeholt).
+//   Ist ein Ordner nicht lesbar (Netz weg, R: nicht da), wird in diesem Durchlauf nichts gelöscht.
 // AKTEN_DIR gesetzt (z. B. Paket für Kollegen) oder kein R: vorhanden: Akten wie bisher (ggf. OneDrive), ohne Netzabgleich.
-import { readFile, writeFile, readdir, stat, mkdir, rename, open, copyFile, utimes } from 'node:fs/promises';
+import { readFile, writeFile, readdir, stat, mkdir, rename, open, copyFile, utimes, rm, rmdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { hostname } from 'node:os';
@@ -37,22 +43,40 @@ export function bestimmeOrt() {
 }
 
 // ---------- Hilfen ----------
-/** Alle Dateien eines Aktenordners: relativer Pfad → { mtime, gesperrt } (ohne .e-akte-tisch, Word-Sperrdateien) */
-async function dateienIn(wurzel) {
+const istOrdner = (p) => stat(p).then((s) => s.isDirectory(), () => false);
+
+/** Alle Dateien eines Aktenordners: relativer Pfad → { mtime, gesperrt } (ohne .e-akte-tisch, Word-Sperrdateien).
+ *  null, wenn etwas nicht lesbar war. Fehlt nur der Aktenordner selbst, die Wurzel aller Akten (aktenWurzel) ist aber
+ *  da, ist die Akte dort nicht (mehr) vorhanden: leere Liste mit liste.fehlt = true. */
+async function dateienIn(wurzel, aktenWurzel = null) {
   const liste = new Map();
+  let fehler = false;
   async function lauf(ordner) {
-    let e = []; try { e = await readdir(ordner, { withFileTypes: true }); } catch { return; }
+    let e;
+    try { e = await readdir(ordner, { withFileTypes: true }); } catch (err) {
+      if (ordner === wurzel && err.code === 'ENOENT' && aktenWurzel && (await istOrdner(aktenWurzel))) liste.fehlt = true;
+      else fehler = true;
+      return;
+    }
     const sperren = new Set(e.filter((x) => x.isFile() && x.name.startsWith('~$')).map((x) => x.name.slice(2)));
     for (const x of e) {
       const p = join(ordner, x.name);
       if (x.isDirectory()) { if (x.name !== '.e-akte-tisch') await lauf(p); continue; }
       if (!x.isFile() || x.name.startsWith('~$') || x.name.endsWith('.neu')) continue;
       const s = await stat(p).catch(() => null);
-      if (s) liste.set(p.slice(wurzel.length + 1), { mtime: s.mtimeMs, gesperrt: sperren.has(x.name.slice(2)) });
+      if (s) liste.set(p.slice(wurzel.length + 1), { mtime: s.mtimeMs, gesperrt: sperren.has(x.name.slice(2)) || sperren.has(x.name) }); // Word: „~$“ statt der ersten 2 Zeichen, bei kurzen Namen davor
     }
   }
   await lauf(wurzel);
-  return liste;
+  return fehler ? null : liste;
+}
+
+/** Leere Ordner von ordner aufwärts entfernen, höchstens bis unter grenze (rmdir scheitert an nicht leeren Ordnern). */
+async function leereOrdnerWeg(ordner, grenze) {
+  while (ordner.length > grenze.length && ordner.startsWith(grenze)) {
+    try { await rmdir(ordner); } catch { return; }
+    ordner = dirname(ordner);
+  }
 }
 
 async function kopiere(von, nach, sicherung) {
@@ -66,20 +90,46 @@ async function kopiere(von, nach, sicherung) {
 
 const zeitstempel = () => new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
 
-/** Gleicht einen Aktenordner ab. beide=false: nur von quelle nach hier. Ergebnis: Zahl der Kopien. */
-async function gleicheOrdner(hier, quelle, beide, altOrdner, akteName) {
-  const [a, b] = await Promise.all([dateienIn(hier), dateienIn(quelle)]);
+/** Gleicht einen Aktenordner ab. beide=false: nur von quelle nach hier, nichts löschen.
+ *  wurzeln = { hier, quelle }: Wurzeln aller Akten auf beiden Seiten. vorher: { rel → mtime } nach dem letzten Abgleich.
+ *  Ergebnis: { n: Zahl der Kopien/Löschungen, bekannt: neuer Stand (null = Akte ist weg) }. */
+async function gleicheOrdner(hier, quelle, beide, altOrdner, akteName, wurzeln, vorher) {
+  const [a, b] = await Promise.all([dateienIn(hier, wurzeln.hier), dateienIn(quelle, wurzeln.quelle)]);
+  if (!a || !b) return { n: 0, bekannt: vorher }; // etwas nicht lesbar: diesmal nichts tun
+  const sicherung = (rel) => join(altOrdner, `${akteName.replace(/[\\/]/g, '_')} ${zeitstempel()} ${rel.replace(/[\\/]/g, '_')}`);
+  const kennt = vorher ?? {};
+
+  // Ganzer Aktenordner auf einer Seite gelöscht, war schon abgeglichen → auf der anderen Seite auch weg.
+  if (beide && Object.keys(kennt).length && a.fehlt !== b.fehlt) {
+    const [weg, liste, wurzel] = a.fehlt ? [quelle, b, wurzeln.quelle] : [hier, a, wurzeln.hier];
+    if ([...liste.values()].some((x) => x.gesperrt)) return { n: 0, bekannt: vorher }; // in Word offen: später
+    if (liste.has('tisch.json')) await kopiere(join(weg, 'tisch.json'), sicherung('tisch.json (Akte geloescht)')).catch(() => {});
+    try { await rm(weg, { recursive: true, force: true }); } catch (e) { console.error('Akte löschen', akteName, e.message); return { n: 0, bekannt: vorher }; }
+    await leereOrdnerWeg(dirname(weg), wurzel);
+    return { n: liste.size, bekannt: null };
+  }
+
+  const bekannt = {};
   let n = 0;
   for (const rel of new Set([...a.keys(), ...b.keys()])) {
-    const x = a.get(rel), y = b.get(rel);
-    if (x?.gesperrt || y?.gesperrt) continue;
-    const sich = rel.endsWith('tisch.json') ? join(altOrdner, `${akteName.replace(/[\\/]/g, '_')} ${zeitstempel()} ${rel.replace(/[\\/]/g, '_')}`) : null;
+    const x = a.get(rel), y = b.get(rel), k = kennt[rel];
+    if (x?.gesperrt || y?.gesperrt) { if (k !== undefined) bekannt[rel] = k; continue; }
+    const unveraendert = (d) => k !== undefined && d.mtime <= k + 2000;
+    const sich = rel.endsWith('tisch.json') ? sicherung(rel) : null;
     try {
-      if (y && (!x || y.mtime > x.mtime + 2000)) { await kopiere(join(quelle, rel), join(hier, rel), x ? sich : null); n++; }
-      else if (beide && x && (!y || x.mtime > y.mtime + 2000)) { await kopiere(join(hier, rel), join(quelle, rel), y ? sich : null); n++; }
-    } catch (e) { console.error('Abgleich', rel, e.message); }
+      if (x && !y && unveraendert(x)) { // auf der anderen Seite gelöscht
+        if (beide) { if (sich) await kopiere(join(hier, rel), sich).catch(() => {}); await rm(join(hier, rel), { force: true }); await leereOrdnerWeg(dirname(join(hier, rel)), hier); n++; }
+        else bekannt[rel] = k; // Spiegelkopie hinkt nach: nichts löschen
+      } else if (y && !x && unveraendert(y)) { // hier gelöscht
+        if (beide) { if (sich) await kopiere(join(quelle, rel), sich).catch(() => {}); await rm(join(quelle, rel), { force: true }); await leereOrdnerWeg(dirname(join(quelle, rel)), quelle); n++; }
+        else bekannt[rel] = k; // offline: nicht wieder holen, im Kanzleinetz dann drüben löschen
+      } else if (y && (!x || y.mtime > x.mtime + 2000)) { await kopiere(join(quelle, rel), join(hier, rel), x ? sich : null); n++; bekannt[rel] = y.mtime; }
+      else if (beide && x && (!y || x.mtime > y.mtime + 2000)) { await kopiere(join(hier, rel), join(quelle, rel), y ? sich : null); n++; bekannt[rel] = x.mtime; }
+      else if (x && y) bekannt[rel] = Math.max(x.mtime, y.mtime);
+      else if (k !== undefined) bekannt[rel] = k;
+    } catch (e) { console.error('Abgleich', rel, e.message); if (k !== undefined) bekannt[rel] = k; }
   }
-  return n;
+  return { n, bekannt };
 }
 
 /** Ist der Ordner erreichbar? Bei \\RECHNER\… erst kurzer Netztest (hängt so nie lange), dann Ordner ansehen. */
@@ -164,13 +214,22 @@ export async function abgleichen(ort) {
         const alt = join(ort.akten, '.e-akte-tisch', 'alt');
         const auswahl = new Set(await aktenOrdner(ort.akten)); // was schon hier liegt, bleibt im Abgleich
         for (const a of await aktenOrdner(quelle)) if (await mitnehmen(join(quelle, a))) auswahl.add(a);
+        const merkDatei = join(ort.akten, '.e-akte-tisch', `abgleich-${RECHNER}.json`);
+        let vorher = {}; try { vorher = JSON.parse(await readFile(merkDatei, 'utf8')); } catch { /* erster Abgleich */ }
+        const nachher = {};
         for (const a of auswahl) {
-          kopiert += await gleicheOrdner(join(ort.akten, a), join(quelle, a), live, alt, a); // aus der Spiegelkopie nur holen
+          const r = await gleicheOrdner(join(ort.akten, a), join(quelle, a), live, alt, a, { hier: ort.akten, quelle }, vorher[id(a)]);
+          kopiert += r.n;
+          if (r.bekannt && Object.keys(r.bekannt).length) nachher[id(a)] = r.bekannt;
           if ((await mitnehmen(join(quelle, a))) || (await mitnehmen(join(ort.akten, a)))) {
-            const d = await dateienIn(join(ort.akten, a)), q = await dateienIn(join(quelle, a));
+            const d = (await dateienIn(join(ort.akten, a))) ?? new Map(), q = (await dateienIn(join(quelle, a))) ?? new Map();
             const fehlend = [...q.keys()].filter((r) => !d.has(r) || d.get(r).mtime + 2000 < q.get(r).mtime).length;
             stand[id(a)] = { dateien: d.size, fehlend, fertig: fehlend === 0, geprueft: jetzt };
           }
+        }
+        if (JSON.stringify(nachher) !== JSON.stringify(vorher)) {
+          await mkdir(dirname(merkDatei), { recursive: true });
+          await writeFile(merkDatei + '.neu', JSON.stringify(nachher), 'utf8'); await rename(merkDatei + '.neu', merkDatei);
         }
         const e = (w) => join(w, '.e-akte-tisch', 'einstellungen.json'); // Tischfarbe
         const x = await stat(e(ort.akten)).catch(() => null), y = await stat(e(quelle)).catch(() => null);
@@ -189,7 +248,7 @@ export async function abgleichen(ort) {
       for (const a of await aktenOrdner(ort.akten)) {
         const o = join(ort.akten, a);
         if (!(await mitnehmen(o))) continue;
-        const d = await dateienIn(o); let fehlend = 0;
+        const d = (await dateienIn(o)) ?? new Map(); let fehlend = 0;
         if (/OneDrive/i.test(ort.akten)) {
           await anheften(o);
           for (const rel of d.keys()) { try { await liesGanz(join(o, rel)); } catch { fehlend++; } }
