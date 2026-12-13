@@ -313,6 +313,7 @@ function baueBlatt(d, g) {
   }
   const datum = d.datum ? deDatum(d.datum) : '';
   el.insertAdjacentHTML('beforeend', `<div class="beschriftung${d.art !== 'anlage' && d.herkunft ? ' von-' + d.herkunft : ''}"><div class="t"></div><div class="d"></div></div>`);
+  if (d.art !== 'anlage' && d.herkunft) el.classList.add('von-' + d.herkunft); // Herkunftsstreifen an der Karte (modernes Design)
   el.querySelector('.beschriftung .t').textContent = d.titel;
   el.querySelector('.beschriftung .d').textContent = d.bezeichnung && d.bezeichnung !== d.titel ? d.bezeichnung : (datum + (d.zeit ? ' ' + d.zeit : ''));
   if (aktiverTisch === TEPPICH) eckKnopf(el, 'zurueck', 'Zurückholen – das Blatt kommt wieder dorthin, wo es lag', () => holeAusDemMuell(d.datei));
@@ -2116,23 +2117,28 @@ addEventListener('keydown', (e) => {
 });
 
 // ---------- Design: Tischfarbe und Aussehen der Werkzeugkiste (gilt auf allen Rechnern: Einstellung liegt bei den Akten) ----------
-const TISCHFARBEN = [['#2f5d3a', 'Grün'], ['#1f6f43', 'Billard'], ['#5f7f63', 'Salbei'], ['#26453a', 'Tanne'],
-  ['#2c4a6b', 'Blau'], ['#4a4f57', 'Grau'], ['#6b4a2f', 'Holz'], ['#5c2a2a', 'Bordeaux']];
+// Moderne Fassung: heller Standard. Die alte Standardfarbe (Grün) wird beim Laden auf den hellen Standard umgestellt;
+// wer Grün weiter möchte, wählt es unten wieder aus. Alle Farben bleiben wählbar.
+const TISCH_STD = '#e9edf1', TISCH_ALT_STD = '#2f5d3a';
+const migrFarbe = (f) => (f && f.toLowerCase() === TISCH_ALT_STD ? TISCH_STD : f);
+const TISCHFARBEN = [['#e9edf1', 'Hell'], ['#eef1f4', 'Nebel'], ['#e6ece7', 'Mint'], ['#e8ecf2', 'Stahl'],
+  ['#2f5d3a', 'Grün'], ['#2c4a6b', 'Blau'], ['#4a4f57', 'Grau'], ['#6b4a2f', 'Holz']];
 let einstellungen = { kiste: localStorage.getItem('kistenStil') || 'holz' };
 function setzeFarbe(f) { document.documentElement.style.setProperty('--tischfarbe', f); localStorage.setItem('tischfarbe', f); }
-setzeFarbe(localStorage.getItem('tischfarbe') || '#2f5d3a');
+setzeFarbe(migrFarbe(localStorage.getItem('tischfarbe')) || TISCH_STD);
 fetch('/api/einstellungen').then((r) => r.json()).then((e) => {
   einstellungen = { ...einstellungen, ...e };
-  if (e.tischfarbe) setzeFarbe(e.tischfarbe);
+  if (e.tischfarbe) setzeFarbe(migrFarbe(e.tischfarbe));
   if (e.kiste) { localStorage.setItem('kistenStil', e.kiste); $('kiste').classList.toggle('schlicht', e.kiste === 'schlicht'); }
 }).catch(() => {});
 const sichereEinstellungen = () => fetch('/api/einstellungen', { method: 'PUT', body: JSON.stringify(einstellungen) }).catch(() => {});
 function waehleFarbe(f) { setzeFarbe(f); einstellungen.tischfarbe = f; sichereEinstellungen(); zeichneDesign(); }
 function zeichneDesign() {
   const jetzt = getComputedStyle(document.documentElement).getPropertyValue('--tischfarbe').trim().toLowerCase();
-  $('fw-felder').innerHTML = TISCHFARBEN.map(([f, n]) => `<button type="button" data-f="${f}" style="background:${f}" class="${f === jetzt ? 'an' : ''}">${n}</button>`).join('');
+  const istHell = (h) => { const m = /^#?([0-9a-f]{6})$/i.exec(h); if (!m) return false; const z = parseInt(m[1], 16); return (0.299 * ((z >> 16) & 255) + 0.587 * ((z >> 8) & 255) + 0.114 * (z & 255)) > 150; };
+  $('fw-felder').innerHTML = TISCHFARBEN.map(([f, n]) => `<button type="button" data-f="${f}" style="background:${f};color:${istHell(f) ? '#2b2418' : '#fff'};text-shadow:${istHell(f) ? 'none' : '0 1px 2px rgba(0,0,0,.45)'}" class="${f === jetzt ? 'an' : ''}">${n}</button>`).join('');
   $('fw-felder').querySelectorAll('button').forEach((b) => (b.onclick = () => waehleFarbe(b.dataset.f)));
-  $('fw-eigen').value = /^#[0-9a-f]{6}$/.test(jetzt) ? jetzt : '#2f5d3a';
+  $('fw-eigen').value = /^#[0-9a-f]{6}$/.test(jetzt) ? jetzt : TISCH_STD;
   for (const b of $('fw-kiste').children) b.classList.toggle('an', b.dataset.k === (einstellungen.kiste ?? 'holz'));
 }
 $('fw-eigen').oninput = (e) => waehleFarbe(e.target.value);

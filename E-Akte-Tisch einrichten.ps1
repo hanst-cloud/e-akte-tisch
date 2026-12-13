@@ -73,7 +73,10 @@ $desk = [Environment]::GetFolderPath('Desktop')
 Remove-Item (Join-Path $desk 'Akten-Tisch.lnk') -ErrorAction SilentlyContinue
 $l = $sh.CreateShortcut((Join-Path $desk 'E-Akte-Tisch.lnk'))
 $l.TargetPath = "$ziel\E-Akte-Tisch starten.cmd"; $l.WorkingDirectory = $ziel; $l.WindowStyle = 7
-$l.IconLocation = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe,0"; $l.Description = 'E-Akte-Tisch öffnen'; $l.Save()
+# Eigenes Icon (Blatt mit Lesezeichen im App-Grün); fehlt es einmal, altes Edge-Zeichen als Rückfall.
+$ikon = "$ziel\app\public\e-akte-tisch.ico"
+if (Test-Path $ikon) { $l.IconLocation = "$ikon,0" } else { $l.IconLocation = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe,0" }
+$l.Description = 'E-Akte-Tisch öffnen'; $l.Save()
 $auto = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'E-Akte-Tisch (Hintergrund).lnk'))
 $auto.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 $auto.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ziel\im-hintergrund-starten.ps1`""

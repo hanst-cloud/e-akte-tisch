@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>E-Akte-Tisch</title>
+<link rel="icon" href="e-akte-tisch.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="e-akte-tisch.svg">
 <link rel="stylesheet" href="tisch.css">
 </head>
 <body>
@@ -21,8 +23,8 @@
   <div class="fw-kopf">Farbe des Tisches</div>
   <div class="fw-felder" id="fw-felder"></div>
   <label class="fw-eigen">Eigene Farbe: <input type="color" id="fw-eigen"></label>
-  <div class="fw-kopf">Werkzeugkiste</div>
-  <div class="fw-kiste" id="fw-kiste"><button type="button" data-k="holz">🧰 Holzkiste</button><button type="button" data-k="schlicht">▦ Schlicht</button></div>
+  <div class="fw-kopf">Werkzeugleiste</div>
+  <div class="fw-kiste" id="fw-kiste"><button type="button" data-k="holz">☀ Hell</button><button type="button" data-k="schlicht">🌙 Dunkel</button></div>
 </div>
 <div class="zettel" id="zettel" hidden></div>
 <div class="mitnehmen-info" id="mitnehmen-info" hidden></div>
@@ -32,14 +34,14 @@
   <div class="eingang" id="eingang" hidden></div>
 </main>
 
-<!-- Beweismittel: Kassetten- und Videorekorder liegen auf dem Arbeitstisch -->
+<!-- Beweismittel: Ton- und Video-/Bildaufnahmen der Akte (Medienkarten auf dem Arbeitstisch) -->
 <div class="geraete" id="geraete" hidden>
-  <button type="button" class="geraet" id="g-ton" title="Kassettenrekorder: Tonaufnahmen der Akte anhören">
-    <svg viewBox="0 0 64 40" aria-hidden="true"><rect x="2" y="4" width="60" height="34" rx="4" fill="#3b3b3f" stroke="#18181a" stroke-width="2"/><rect x="10" y="10" width="44" height="16" rx="3" fill="#d9d2c3"/><circle cx="22" cy="18" r="5" fill="#3b3b3f"/><circle cx="42" cy="18" r="5" fill="#3b3b3f"/><rect x="27" y="15" width="10" height="6" fill="#8a7b62"/><rect x="12" y="30" width="7" height="4" rx="1" fill="#c0392b"/><rect x="22" y="30" width="7" height="4" rx="1" fill="#888"/><rect x="32" y="30" width="7" height="4" rx="1" fill="#888"/><rect x="42" y="30" width="7" height="4" rx="1" fill="#888"/></svg>
+  <button type="button" class="geraet" id="g-ton" title="Tonaufnahmen der Akte anhören">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
     <span>Ton</span>
   </button>
-  <button type="button" class="geraet" id="g-video" title="Videorekorder: Videos und Bilder der Akte ansehen">
-    <svg viewBox="0 0 64 40" aria-hidden="true"><rect x="2" y="8" width="60" height="26" rx="3" fill="#2c2c30" stroke="#111" stroke-width="2"/><rect x="8" y="14" width="30" height="7" rx="1" fill="#111"/><rect x="44" y="14" width="13" height="5" rx="1" fill="#2ecc71"/><text x="45" y="18.5" font-size="4.5" fill="#063" font-family="monospace">12:00</text><circle cx="12" cy="28" r="2" fill="#c0392b"/><rect x="18" y="26" width="6" height="3" fill="#666"/><rect x="26" y="26" width="6" height="3" fill="#666"/><rect x="34" y="26" width="6" height="3" fill="#666"/></svg>
+  <button type="button" class="geraet" id="g-video" title="Videos und Bilder der Akte ansehen">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="15" height="14" rx="2"/><path d="M17 9l5-3v12l-5-3"/></svg>
     <span>Video &amp; Bild</span>
   </button>
 </div>

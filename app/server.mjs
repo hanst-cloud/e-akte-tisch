@@ -98,7 +98,7 @@ await mkdir(AKTEN, { recursive: true });
 
 const TYPEN = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript', '.js': 'text/javascript',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.pfb': 'application/octet-stream',
-  '.ttf': 'font/ttf', '.json': 'application/json' };
+  '.ttf': 'font/ttf', '.json': 'application/json', '.ico': 'image/x-icon', '.png': 'image/png' };
 
 function innerhalb(basis, teil) {
   const p = resolve(basis, teil ?? '');
