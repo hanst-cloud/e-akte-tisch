@@ -184,7 +184,9 @@ async function eingangUebernehmen(datei, zielAkte) {
     const t = JSON.parse(await readFile(join(teile, 'tisch.json'), 'utf8'));
     const umbenannt = new Map();
     for (const [n, info] of Object.entries(t.dokumente)) {
-      const ziel = await frei(join(ordner, praefix + (info.bezeichnung ?? n.replace(/^\d+(-\d+)?\s*/, '')).replace(/[<>:"/\\|?*]/g, ' ').slice(0, 90).trim() + '.pdf'));
+      // Teil trägt schon sein eigenes Datum („2025-09-04 10.15 …“, aus dem Inhaltsverzeichnis)? Dann bleibt es – sonst Eingangszeit vorn
+      const ziel = await frei(join(ordner, /^\d{4}-\d{2}-\d{2}/.test(n) ? n
+        : praefix + (info.bezeichnung ?? n.replace(/^\d+(-\d+)?\s*/, '')).replace(/[<>:"/\\|?*]/g, ' ').slice(0, 90).trim() + '.pdf'));
       await verschiebe(join(teile, n), ziel); umbenannt.set(n, basename(ziel));
     }
     for (const [n, info] of Object.entries(t.dokumente)) {
