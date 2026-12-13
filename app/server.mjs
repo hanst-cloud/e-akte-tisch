@@ -59,6 +59,17 @@ if ($tisch) { [void][Fenster]::ShowWindow($tisch.MainWindowHandle, 9); [void][Fe
   });
 }
 const EINSTELLUNGEN = () => join(AKTEN, '.e-akte-tisch', 'einstellungen.json');
+// „Claude in der App“: Hans tippt Aufträge, die eine Claude-Sitzung abarbeitet (offline gesammelt, kein Schlüssel).
+const AUFTRAEGE = () => join(AKTEN, '.e-akte-tisch', 'claude-auftraege.json');
+async function liesAuftraege() {
+  try { const l = JSON.parse(await readFile(AUFTRAEGE(), 'utf8')); return Array.isArray(l) ? l : (l.auftraege ?? []); } catch { return []; }
+}
+async function schreibAuftraege(liste) {
+  await mkdir(dirname(AUFTRAEGE()), { recursive: true });
+  const nur = liste.slice(0, 200); // Verlauf begrenzen
+  await writeFile(AUFTRAEGE() + '.neu', JSON.stringify(nur, null, 1), 'utf8');
+  await rename(AUFTRAEGE() + '.neu', AUFTRAEGE());
+}
 const ENTWURF_ORDNER = 'Schriftsätze';
 // Datei mit dem zuständigen Programm (Word) öffnen – Windows über den Explorer, Mac über „open“
 const oeffneMitWindows = (pfad) => spawn(process.platform === 'darwin' ? 'open' : 'explorer.exe', [pfad], { detached: true, stdio: 'ignore' }).unref();
@@ -368,6 +379,31 @@ const server = http.createServer(async (req, res) => {
       const e = JSON.parse((await koerper(req, 64 * 1024)).toString('utf8'));
       await mkdir(dirname(EINSTELLUNGEN()), { recursive: true });
       await writeFile(EINSTELLUNGEN(), JSON.stringify(e, null, 1), 'utf8');
+      return json(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/auftraege' && req.method === 'GET') return json(res, 200, { auftraege: await liesAuftraege() });
+    if (url.pathname === '/api/auftrag' && req.method === 'POST') {
+      // Hans tippt einen Auftrag für Claude. Wird gesammelt; eine Claude-Sitzung arbeitet ihn ab (offline, kein Schlüssel).
+      const b = JSON.parse((await koerper(req, 64 * 1024)).toString('utf8'));
+      const text = String(b.text ?? '').trim().slice(0, 2000);
+      if (!text) return json(res, 400, { fehler: 'Kein Text' });
+      const liste = await liesAuftraege();
+      const eintrag = { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), zeit: new Date().toISOString(),
+        akte: b.akte ?? null, text, status: 'offen' };
+      liste.unshift(eintrag);
+      await schreibAuftraege(liste);
+      return json(res, 200, { ok: true, auftrag: eintrag });
+    }
+    if (url.pathname === '/api/auftrag' && req.method === 'PUT') {
+      // Status ändern: von einer Claude-Sitzung (status 'in Arbeit'/'erledigt'/'abgelehnt' + antwort) oder von Hans (zurückziehen)
+      const b = JSON.parse((await koerper(req, 64 * 1024)).toString('utf8'));
+      const liste = await liesAuftraege();
+      const a = liste.find((x) => x.id === b.id);
+      if (!a) return json(res, 404, { fehler: 'Auftrag nicht gefunden' });
+      if (b.status) a.status = String(b.status).slice(0, 20);
+      if (b.antwort != null) a.antwort = String(b.antwort).slice(0, 2000);
+      if (b.status === 'erledigt' || b.status === 'abgelehnt') a.erledigtZeit = new Date().toISOString();
+      await schreibAuftraege(liste);
       return json(res, 200, { ok: true });
     }
     if (url.pathname === '/api/mitnehmen' && req.method === 'GET') {

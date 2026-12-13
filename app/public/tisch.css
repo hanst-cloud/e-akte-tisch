@@ -509,3 +509,31 @@ body.weg-modus .blatt .papier:hover::after { content: "⤵ Unwichtig"; position:
 .bw-datei { cursor: pointer; text-align: center; }
 .bm-notizen { max-height: 210px; overflow: auto; margin-bottom: 8px; }
 @media print { .ms-ueber input { border: 0; } .ms-ueber button, .ms-vorschlaege { display: none !important; } }
+
+/* ===== „Claude in der App“: Auftragsfeld (Punkt 2, 13.12.2026) ===== */
+.claude-box { position: fixed; right: 24px; bottom: 24px; z-index: 44; width: min(400px, calc(100vw - 48px)); background: #2b2420; color: #f3ece4;
+  border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.6); overflow: hidden; border: 1px solid #000; }
+.cl-kopf { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; background: linear-gradient(#4a3f38, #3a312b); cursor: grab; }
+.cl-kopf button { border: 0; background: none; color: #fff; font-size: 17px; cursor: pointer; }
+.cl-eingabe { display: flex; gap: 8px; padding: 10px 12px 6px; align-items: stretch; }
+.cl-eingabe textarea { flex: 1; font: inherit; font-size: 14px; padding: 7px 9px; border-radius: 7px; border: 1px solid #6a5d52; background: #faf7f1; color: #221c19; resize: vertical; }
+.cl-eingabe button.haupt { padding: 7px 14px; border-radius: 7px; border: 0; background: #f1c40f; color: #1d1d1f; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.cl-eingabe button.haupt:disabled { opacity: .5; cursor: default; }
+.cl-hinweis { color: #b9ab9c; font-size: 12px; padding: 0 12px 8px; line-height: 1.4; }
+.cl-liste { max-height: 46vh; overflow: auto; padding: 0 8px 10px; }
+.cl-leer { color: #b9ab9c; font-size: 13px; padding: 8px; }
+.cl-zeile { background: #221c19; border-radius: 8px; padding: 8px 10px; margin: 6px 2px; border-left: 4px solid #6a5d52; }
+.cl-zeile.cl-offen { border-left-color: #e2a60a; }
+.cl-zeile.cl-arbeit { border-left-color: #3a86c8; }
+.cl-zeile.cl-fertig { border-left-color: #2ecc71; }
+.cl-zeile.cl-abgelehnt { border-left-color: #8a7f76; opacity: .7; }
+.cl-stat { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #d8cdbf; }
+.cl-zeit { color: #9a8d7f; }
+.cl-weg { margin-left: auto; border: 0; background: rgba(255,255,255,.1); color: #fff; border-radius: 4px; font-size: 12px; padding: 1px 6px; cursor: pointer; }
+.cl-weg:hover { background: #c0392b; }
+.cl-text { font-size: 14.5px; margin-top: 3px; word-break: break-word; white-space: pre-wrap; }
+.cl-antwort { font-size: 13px; margin-top: 6px; padding: 6px 8px; background: rgba(46,204,113,.12); border-radius: 6px; color: #d6f3e2; white-space: pre-wrap; word-break: break-word; }
+/* Zahl-Marke am Werkzeugkiste-Knopf „Claude-Auftrag“ (offene Aufträge) */
+.kw { position: relative; }
+.kw-zahl { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #e2a60a; color: #1d1d1f;
+  font: 700 11px/18px "Segoe UI", sans-serif; text-align: center; box-shadow: 0 1px 4px rgba(0,0,0,.4); }

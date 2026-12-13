@@ -71,6 +71,7 @@ const SYM = {
   mehr: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   unwichtig: '<path d="M4 13v6h16v-6"/><path d="M12 3v11"/><path d="M8 10l4 4 4-4"/>',
   schreiben: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/><path d="M14 20h6"/>',
+  claude: '<path d="M4 5h16v11H9l-4 4z"/><path d="M8 9h8M8 12h5"/>',
 };
 const ikon = (n) => `<svg viewBox="0 0 24 24" class="ik" aria-hidden="true">${SYM[n] ?? ''}</svg>`;
 
@@ -1101,6 +1102,7 @@ function baueKiste() {
     else if (aktiverTisch !== TEPPICH) h += kw('k-buch', 'buch', 'Akte als Buch', 'Die ganze Akte wieder zu einer PDF-Datei zusammenfügen – mit allem, was Sie bearbeitet haben');
     if (aktiverTisch !== TEPPICH && aktiverTisch !== EXZERPT) h += kw('k-unwichtig', 'unwichtig', 'Unwichtig', 'Ganze Dokumente, die Sie nicht brauchen, zur Seite legen – auf die Ebene „Unwichtig“. Nichts wird gelöscht.', wegModus ? 'an' : '');
     h += kw('mitnehmen', 'koffer', 'Mitnehmen', 'Diese Akte fest auf alle Rechner holen (z. B. Laptop für den Gerichtstermin)', 'mitnehmen');
+    h += kw('k-claude', 'claude', 'Claude-Auftrag', 'Einen Auftrag für Claude eintippen (z. B. „AST1 zerlegen“, „Exzerpt der Anlagen“). Wird gesammelt; Claude arbeitet ihn ab.');
   } else {
     const ex = L.quelle?.art === 'exzerpt', dok = L.quelle?.art === 'dok';
     const einl = eintrag()?.art === 'einlage';
@@ -1128,6 +1130,7 @@ function baueKiste() {
   bindeKiste();
   aktualisiereKiste();
   setzeKisteLage();
+  markiereClaudeKnopf();
 }
 function bindeKiste() {
   const an = (id, f) => { const b = $(id); if (b) b.onclick = f; };
@@ -1138,6 +1141,7 @@ function bindeKiste() {
   an('mitnehmen', () => { if (!$('mitnehmen-info').hidden) { $('mitnehmen-info').hidden = true; return; } schliesseZettel(); zeigeMitnehmenInfo(); });
   an('k-buch', () => zeigeBuchZettel());
   an('k-unwichtig', () => (wegModus ? beendeWegModus() : starteWegModus()));
+  an('k-claude', () => zeigeClaude());
   if (kisteEbene === 'tisch') zeigeMitnehmenKnopf();
   // Leser
   an('m-lupe', () => setzeModus('lupe'));
@@ -2108,6 +2112,82 @@ async function pruefeEingang() {
 }
 setInterval(pruefeEingang, 10000);
 addEventListener('focus', pruefeEingang);
+
+// ---------- „Claude in der App“: Hans tippt Aufträge, eine Claude-Sitzung arbeitet sie ab (offline gesammelt) ----------
+let auftraege = [], claudeOffen = false;
+const AUFTRAG_STATUS = { 'offen': '⏳ wartet auf Claude', 'in Arbeit': '⚙ Claude arbeitet daran', 'erledigt': '✓ erledigt', 'abgelehnt': '⨯ nicht gemacht' };
+function zeigeClaude() { claudeOffen = true; zeichneClaude(); pruefeAuftraege(); }
+function schliesseClaude() { claudeOffen = false; $('claude').hidden = true; }
+function zeichneClaude() {
+  const box = $('claude');
+  if (!claudeOffen) { box.hidden = true; return; }
+  const mine = auftraege.filter((a) => !a.akte || !akte || a.akte === akte.id || a.status === 'offen');
+  let h = `<div class="cl-kopf" id="cl-griff"><b>🗣 Claude – Auftrag</b><button type="button" id="cl-zu" title="Schließen">✕</button></div>`;
+  h += `<div class="cl-eingabe"><textarea id="cl-text" rows="2" placeholder="Auftrag für Claude eintippen … z. B. „AST1 zerlegen“ oder „Exzerpt aus allen Anlagen“"></textarea>`;
+  h += `<button type="button" id="cl-ab" class="haupt">Abschicken</button></div>`;
+  h += `<div class="cl-hinweis">Der Auftrag wird gesammelt. Eine Claude-Sitzung arbeitet ihn ab und schreibt die Antwort hierher – nichts geht ins Internet, kein Passwort nötig.</div>`;
+  h += `<div class="cl-liste">`;
+  if (!mine.length) h += `<div class="cl-leer">Noch keine Aufträge.</div>`;
+  for (const a of mine) {
+    const d = new Date(a.zeit);
+    h += `<div class="cl-zeile cl-${a.status === 'erledigt' ? 'fertig' : a.status === 'abgelehnt' ? 'abgelehnt' : a.status === 'in Arbeit' ? 'arbeit' : 'offen'}">`;
+    h += `<div class="cl-stat">${AUFTRAG_STATUS[a.status] ?? a.status}<span class="cl-zeit"> · ${d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>`;
+    if (a.status === 'offen') h += `<button type="button" class="cl-weg" data-id="${esc(a.id)}" title="Auftrag zurückziehen">✕</button>`;
+    h += `</div><div class="cl-text">${esc(a.text)}</div>`;
+    if (a.antwort) h += `<div class="cl-antwort">${esc(a.antwort)}</div>`;
+    h += `</div>`;
+  }
+  h += `</div>`;
+  box.innerHTML = h; box.hidden = false;
+  const p = JSON.parse(localStorage.getItem('claudeLage') || 'null');
+  if (p) { box.style.left = Math.min(innerWidth - 220, p.x) + 'px'; box.style.top = Math.min(innerHeight - 100, Math.max(62, p.y)) + 'px'; }
+  $('cl-zu').onclick = schliesseClaude;
+  const senden = async () => {
+    const t = $('cl-text').value.trim(); if (!t) return;
+    $('cl-ab').disabled = true;
+    try {
+      const r = await fetch('/api/auftrag', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t, akte: akte?.id ?? null }) });
+      const j = await r.json(); if (!r.ok) throw new Error(j.fehler);
+      $('cl-text').value = ''; await pruefeAuftraege();
+    } catch (err) { alert('Das hat nicht geklappt: ' + err.message); }
+    $('cl-ab').disabled = false; $('cl-text').focus();
+  };
+  $('cl-ab').onclick = senden;
+  $('cl-text').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); senden(); } };
+  box.querySelectorAll('.cl-weg').forEach((b) => b.onclick = async () => {
+    await fetch('/api/auftrag', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.dataset.id, status: 'abgelehnt', antwort: 'Von Hans zurückgezogen.' }) });
+    await pruefeAuftraege();
+  });
+  const griff = $('cl-griff');
+  griff.onpointerdown = (e) => {
+    if (e.target.closest('button')) return;
+    const r = box.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top; griff.setPointerCapture(e.pointerId);
+    const bew = (m) => { box.style.left = Math.max(0, Math.min(innerWidth - 120, m.clientX - dx)) + 'px'; box.style.top = Math.max(58, Math.min(innerHeight - 40, m.clientY - dy)) + 'px'; };
+    const los = () => { griff.removeEventListener('pointermove', bew); griff.removeEventListener('pointerup', los); localStorage.setItem('claudeLage', JSON.stringify({ x: parseFloat(box.style.left), y: parseFloat(box.style.top) })); };
+    griff.addEventListener('pointermove', bew); griff.addEventListener('pointerup', los);
+  };
+}
+function markiereClaudeKnopf() {
+  const b = $('k-claude'); if (!b) return;
+  const offen = auftraege.filter((a) => a.status === 'offen').length;
+  let z = b.querySelector('.kw-zahl');
+  if (offen) { if (!z) { z = document.createElement('span'); z.className = 'kw-zahl'; b.append(z); } z.textContent = offen; }
+  else if (z) z.remove();
+}
+let auftragStand = '';
+async function pruefeAuftraege() {
+  try { const a = await (await fetch('/api/auftraege')).json(); auftraege = a.auftraege ?? []; } catch { return; }
+  const stand = JSON.stringify(auftraege.map((a) => [a.id, a.status, a.antwort ?? ''])) + (akte?.id ?? '');
+  markiereClaudeKnopf();
+  if (!claudeOffen) return;
+  if (stand === auftragStand && !$('claude').hidden) return; auftragStand = stand;
+  const fokus = document.activeElement?.id === 'cl-text' ? $('cl-text').value : null;
+  zeichneClaude();
+  if (fokus != null) { $('cl-text').value = fokus; $('cl-text').focus(); }
+}
+setInterval(pruefeAuftraege, 10000);
+addEventListener('focus', pruefeAuftraege);
+pruefeAuftraege();
 
 // ---------- Beweismittel: Kassettenrekorder (Ton) und Videorekorder (Video und Bilder) ----------
 let medienOffen = null; // { art: 'ton'|'video', datei }
