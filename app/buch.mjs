@@ -68,16 +68,48 @@ function bereinige(font) { // nur Zeichen, die die eingebaute Schrift kennt
   }).join('');
 }
 
-function haftnotiz(doc, seite, n) {
+/** Haftnotiz: sichtbar aufgeklebt (durchscheinend, druckbar) und zusätzlich als PDF-Notiz; am Rand = beschriftetes Lesezeichen */
+function haftnotiz(doc, seite, n, fonts) {
   const u = umrechner(seite);
-  const [px, py] = u.punkt(n.x, n.y);
-  const annot = doc.context.obj({
-    Type: 'Annot', Subtype: 'Text', Name: 'Note', Open: false,
-    Rect: [px - 10, py - 10, px + 10, py + 10],
-    Contents: PDFHexString.fromText(n.text || ''), T: PDFHexString.fromText('Haftnotiz'),
-    C: [1, 0.88, 0.4], F: 4,
-  });
-  seite.node.addAnnot(doc.context.register(annot));
+  const f = farbe(n.farbe ?? '#f1c40f');
+  const hell = rgb(f.red * 0.42 + 0.58, f.green * 0.42 + 0.58, f.blue * 0.42 + 0.55);
+  const w = n.w ?? 0.24;
+  if (n.rand || u.rot !== 0 || !fonts) {
+    const fx = n.rand === 'links' ? 0.01 : n.rand === 'rechts' ? 0.98 : n.x;
+    const [px, py] = u.punkt(Math.min(0.98, Math.max(0.01, fx)), Math.min(0.98, Math.max(0.01, n.y)));
+    const annot = doc.context.obj({
+      Type: 'Annot', Subtype: 'Text', Name: n.rand ? 'Key' : 'Note', Open: false,
+      Rect: [px - 10, py - 10, px + 10, py + 10],
+      Contents: PDFHexString.fromText(n.text || ''), T: PDFHexString.fromText(n.rand ? 'Lesezeichen' : 'Haftnotiz'),
+      C: [f.red, f.green, f.blue], F: 4,
+    });
+    seite.node.addAnnot(doc.context.register(annot));
+    if (n.rand && fonts) { // farbiger Streifen mit Beschriftung am Rand
+      const { width: B, height: H, x: x0, y: y0 } = seite.getCropBox();
+      const text = bereinige(fonts.fett)(String(n.text ?? '').split('\n')[0]).slice(0, 34) || 'Lesezeichen';
+      const gr = 8, bw = Math.min(B * 0.4, fonts.fett.widthOfTextAtSize(text, gr) + 10), y = y0 + (1 - n.y) * H - 14;
+      if (u.rot === 0) {
+        const x = n.rand === 'links' ? x0 : x0 + B - bw;
+        seite.drawRectangle({ x, y, width: bw, height: 13, color: f, opacity: 0.9 });
+        seite.drawText(text, { x: x + 5, y: y + 3.5, size: gr, font: fonts.fett, color: rgb(1, 1, 1), maxWidth: bw - 8 });
+      }
+    }
+    return;
+  }
+  const { width: B, height: H, x: x0, y: y0 } = seite.getCropBox();
+  const gr = Math.max(6.5, B * 0.0165 * 0.95), zeile = gr * 1.3, breite = w * B;
+  const sauber = bereinige(fonts.normal);
+  const zeilen = [];
+  for (const absatz of sauber(n.text ?? '').split('\n')) {
+    let z = '';
+    for (const wort of absatz.split(/ +/)) { const p = z ? z + ' ' + wort : wort; if (fonts.normal.widthOfTextAtSize(p, gr) > breite - 8 && z) { zeilen.push(z); z = wort; } else z = p; }
+    zeilen.push(z);
+  }
+  const hoehe = Math.max(gr * 3, zeilen.length * zeile + 10) + 4;
+  const x = x0 + n.x * B, oben = y0 + (1 - n.y) * H;
+  seite.drawRectangle({ x, y: oben - hoehe, width: breite, height: hoehe, color: hell, opacity: 0.85 });
+  seite.drawRectangle({ x, y: oben - 4, width: breite, height: 4, color: f, opacity: 0.95 });
+  zeilen.forEach((t, i) => seite.drawText(t, { x: x + 4, y: oben - 8 - (i + 1) * zeile + 3, size: gr, font: fonts.normal, color: rgb(0.17, 0.13, 0.06) }));
 }
 
 function zeichneBearbeitungen(seite, zustandDok, nr) {
@@ -86,26 +118,61 @@ function zeichneBearbeitungen(seite, zustandDok, nr) {
   }
 }
 
-/** Einlegeblatt als eigene Seite (A4), deutlich gekennzeichnet */
-function einlageSeite(doc, fonts, e) {
-  const seite = doc.addPage([595.28, 841.89]);
-  const sauber = bereinige(fonts.normal);
-  seite.drawRectangle({ x: 0, y: 0, width: 595.28, height: 841.89, color: rgb(1, 0.985, 0.9) });
-  seite.drawRectangle({ x: 0, y: 0, width: 10, height: 841.89, color: rgb(0.88, 0.69, 0) });
-  seite.drawRectangle({ x: 0, y: 806, width: 595.28, height: 36, color: rgb(0.88, 0.69, 0) });
-  seite.drawText('Eingelegtes Blatt (eigene Notiz) – nicht Teil der Akte', { x: 28, y: 819, size: 12, font: fonts.fett, color: rgb(0.17, 0.13, 0.06) });
-  let y = 770;
-  const groesse = 11.5, zeile = 16.5, breite = 595.28 - 56 - 50;
-  for (const absatz of sauber(htmlZuText(e.html)).split('\n')) {
-    const woerter = absatz.split(/ +/); let z = '';
-    const raus = (t) => { if (y < 50) return; seite.drawText(t, { x: 56, y, size: groesse, font: fonts.normal, color: rgb(0.17, 0.13, 0.06) }); y -= zeile; };
-    for (const w of woerter) {
-      const probe = z ? z + ' ' + w : w;
-      if (fonts.normal.widthOfTextAtSize(probe, groesse) > breite && z) { raus(z); z = w; } else z = probe;
+/** Einlegeblatt als eigene Seite(n) (A4), deutlich gekennzeichnet; Notiz mit Kopf (Stempel, Überschrift, Teilnehmer) und Bildern */
+async function einlageSeite(doc, fonts, e, ordner) {
+  const sauber = bereinige(fonts.normal), sauberF = bereinige(fonts.fett);
+  const W = 595.28, H = 841.89, links = 56, breite = W - links - 50, dunkel = rgb(0.17, 0.13, 0.06);
+  let seite, y, erste = null;
+  const neueSeite = () => {
+    seite = doc.addPage([W, H]); erste ??= seite;
+    seite.drawRectangle({ x: 0, y: 0, width: W, height: H, color: rgb(1, 0.985, 0.9) });
+    seite.drawRectangle({ x: 0, y: 0, width: 10, height: H, color: rgb(0.88, 0.69, 0) });
+    seite.drawRectangle({ x: 0, y: 806, width: W, height: 36, color: rgb(0.88, 0.69, 0) });
+    seite.drawText('Eingelegtes Blatt (eigene Notiz) – nicht Teil der Akte', { x: 28, y: 819, size: 12, font: fonts.fett, color: dunkel });
+    y = 770;
+  };
+  neueSeite();
+  const absatz = (text, { font = fonts.normal, groesse = 11.5, farbe: f = dunkel, s = sauber } = {}) => {
+    const zeile = groesse * 1.43;
+    for (const abs of s(text).split('\n')) {
+      let z = '';
+      const raus = (t) => { if (y < 50) neueSeite(); seite.drawText(t, { x: links, y, size: groesse, font, color: f }); y -= zeile; };
+      for (const w of abs.split(/ +/)) { const p = z ? z + ' ' + w : w; if (font.widthOfTextAtSize(p, groesse) > breite && z) { raus(z); z = w; } else z = p; }
+      raus(z);
     }
-    raus(z);
+  };
+  if (e.kopf) {
+    const t = new Date(e.erstellt ?? Date.now());
+    const stempelText = sauberF(`erstellt am ${t.toLocaleDateString('de-DE')}, ${t.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr`);
+    const sb = fonts.fett.widthOfTextAtSize(stempelText, 9) + 12;
+    seite.drawRectangle({ x: links, y: y - 4, width: sb, height: 16, borderColor: rgb(0.64, 0.15, 0.1), borderWidth: 1.2 });
+    seite.drawText(stempelText, { x: links + 6, y: y + 1, size: 9, font: fonts.fett, color: rgb(0.64, 0.15, 0.1) });
+    y -= 30;
+    absatz(e.titel || 'Notiz vom ' + t.toLocaleDateString('de-DE'), { font: fonts.fett, groesse: 16, s: sauberF });
+    if (e.teilnehmer?.length) absatz('Teilnehmer: ' + e.teilnehmer.join(', '), { groesse: 11 });
+    y -= 8;
   }
-  return seite;
+  // Text und Bilder in ihrer Reihenfolge
+  const teile = String(e.html ?? '').split(/(<img\b[^>]*>)/i);
+  for (const teil of teile) {
+    const bildDatei = /^<img\b[^>]*data-datei="([^"]+)"/i.exec(teil)?.[1];
+    if (bildDatei) {
+      try {
+        const name = bildDatei.replace(/&amp;/g, '&').replace(/&quot;/g, '"');
+        const daten = await readFile(join(ordner, 'Beweismittel', name.replace(/[\\/]/g, '_')));
+        const bild = /\.png$/i.test(name) ? await doc.embedPng(daten) : await doc.embedJpg(daten);
+        const f = Math.min(breite / bild.width, 300 / bild.height, 1.5);
+        const w = bild.width * f, h = bild.height * f;
+        if (y - h < 50) neueSeite();
+        seite.drawImage(bild, { x: links, y: y - h, width: w, height: h });
+        y -= h + 8;
+      } catch { absatz('[Bild: ' + bildDatei + ']'); }
+      continue;
+    }
+    const text = htmlZuText(teil.replace(/⏱\uFE0F?\s*/g, 'Stelle '));
+    if (text) absatz(text);
+  }
+  return erste;
 }
 
 /** Inhaltsverzeichnis (Outline) aus einer Liste { titel, seite: PDFPage, kinder: [...] } */
@@ -156,7 +223,7 @@ export async function baueBuch(ordner, akte, was) {
       zeichneBearbeitungen(seite, zd[x.datei], x.seite);
       const bl = blattLabels(zd[x.datei]?.blatt, q.getPageCount());
       stempel(seite, fonts.fett, sauber(`${titelVon(d)} · S. ${x.seite}${bl ? ' · Bl. ' + bl[x.seite - 1] : ''}`), { fx: 0.03, fy: 0.02, groesse: 9 });
-      for (const n of (zd[x.datei]?.notizen ?? []).filter((n) => n.seite === x.seite)) haftnotiz(doc, seite, n);
+      for (const n of (zd[x.datei]?.notizen ?? []).filter((n) => n.seite === x.seite)) haftnotiz(doc, seite, n, fonts);
       gliederung.push({ titel: `${d.titel}, S. ${x.seite}`, seite });
     }
   } else {
@@ -174,14 +241,17 @@ export async function baueBuch(ordner, akte, was) {
       const eintrag = { titel: d.art === 'anlage' ? `  ${d.titel}` : titelVon(d), seite: null, kinder: [] };
       for (let p = 0; p <= n; p++) {
         for (const e of einlagen.filter((e) => e.in.datei === d.datei && e.in.nach === p)) {
-          const es = einlageSeite(doc, fonts, e); eintrag.seite ??= es;
+          const es = await einlageSeite(doc, fonts, e, ordner); eintrag.seite ??= es;
           eintrag.kinder.push({ titel: `Eingelegt: ${e.titel || 'Einlegeblatt'}`, seite: es });
         }
         if (p === n) break;
         const seite = kopien[p]; doc.addPage(seite); eintrag.seite ??= seite;
         zeichneBearbeitungen(seite, s, p + 1);
         if (bl) stempel(seite, fonts.fett, `Bl. ${bl[p]}`, { fx: 0.97, fy: 0.02, rechts: true, groesse: 11, farbeText: rgb(0.11, 0.25, 0.47) });
-        for (const nz of (s.notizen ?? []).filter((x) => x.seite === p + 1)) haftnotiz(doc, seite, nz);
+        for (const nz of (s.notizen ?? []).filter((x) => x.seite === p + 1)) {
+          haftnotiz(doc, seite, nz, fonts);
+          if (nz.rand) eintrag.kinder.push({ titel: `Lesezeichen S. ${p + 1}: ${String(nz.text ?? '').split('\n')[0].slice(0, 60)}`, seite });
+        }
         const lz = (s.lesezeichen ?? []).find((l) => l.seite === p + 1);
         if (lz) eintrag.kinder.push({ titel: `Lesezeichen S. ${p + 1}${bl ? ' (Bl. ' + bl[p] + ')' : ''}`, seite });
       }
@@ -189,8 +259,8 @@ export async function baueBuch(ordner, akte, was) {
       if (eintrag.seite) gliederung.push(eintrag);
     }
     // lose Einlegeblätter vom Arbeitstisch kommen ans Ende
-    for (const e of (z.einlagen ?? []).filter((e) => !e.teppich && !e.in)) {
-      const es = einlageSeite(doc, fonts, e); gliederung.push({ titel: `Eigenes Blatt: ${e.titel || 'Einlegeblatt'}`, seite: es });
+    for (const e of (z.einlagen ?? []).filter((e) => !e.teppich && !e.in && !e.entwurf)) {
+      const es = await einlageSeite(doc, fonts, e, ordner); gliederung.push({ titel: `Eigenes Blatt: ${e.titel || 'Einlegeblatt'}`, seite: es });
     }
   }
   if (!doc.getPageCount()) throw Object.assign(new Error(was === 'exzerpt' ? 'Das Exzerpt ist noch leer.' : 'Die Akte ist leer.'), { code: 400 });

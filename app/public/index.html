@@ -13,13 +13,18 @@
     <select id="akte"></select>
   </label>
   <nav class="reiter" id="reiter" aria-label="Tische"></nav>
+  <button type="button" class="design-knopf" id="design-knopf" title="Designeinstellungen: Farbe des Tisches und Aussehen der Werkzeugkiste">🎨 Design</button>
 </header>
 
-<div class="farbwahl" id="farbwahl" hidden>
+<div class="farbwahl" id="design" hidden>
+  <div class="fw-titel">Design</div>
   <div class="fw-kopf">Farbe des Tisches</div>
   <div class="fw-felder" id="fw-felder"></div>
   <label class="fw-eigen">Eigene Farbe: <input type="color" id="fw-eigen"></label>
+  <div class="fw-kopf">Werkzeugkiste</div>
+  <div class="fw-kiste" id="fw-kiste"><button type="button" data-k="holz">🧰 Holzkiste</button><button type="button" data-k="schlicht">▦ Schlicht</button></div>
 </div>
+<div class="zettel" id="zettel" hidden></div>
 <div class="mitnehmen-info" id="mitnehmen-info" hidden></div>
 <main class="tisch" id="tisch">
   <div class="platte" id="platte"></div>
@@ -71,18 +76,18 @@
 <section class="mitschrift" id="mitschrift" hidden aria-label="Mitschrift">
   <div class="ms-leiste">
     <div class="ms-titel" id="ms-titel">Notizblock</div>
-    <div class="ms-knoepfe">
-      <button type="button" data-befehl="bold" title="Fett"><b>F</b></button>
-      <button type="button" data-befehl="italic" title="Kursiv"><i>K</i></button>
-      <button type="button" data-befehl="underline" title="Unterstrichen"><u>U</u></button>
-      <button type="button" data-befehl="h3" title="Zwischenüberschrift">Überschrift</button>
-      <button type="button" data-befehl="insertUnorderedList" title="Aufzählung mit Punkten">• Liste</button>
-      <button type="button" data-befehl="insertOrderedList" title="Nummerierte Aufzählung">1. Liste</button>
-      <button type="button" data-befehl="uhrzeit" title="Aktuelle Uhrzeit an der Schreibstelle einfügen">🕑 Uhrzeit</button>
+    <div class="ms-knoepfe" id="ms-knoepfe">
+      <button type="button" data-befehl="bold" title="Fett: markierten Text fett schreiben (nochmal klicken: wieder normal)"><b>F</b></button>
+      <button type="button" data-befehl="italic" title="Kursiv: markierten Text schräg schreiben"><i>K</i></button>
+      <button type="button" data-befehl="underline" title="Unterstrichen: markierten Text unterstreichen"><u>U</u></button>
+      <button type="button" data-befehl="h3" title="Zwischenüberschrift: die Zeile, in der Sie schreiben, wird eine Zwischenüberschrift">Überschrift</button>
+      <button type="button" data-befehl="insertUnorderedList" title="Aufzählung mit Punkten beginnen (nochmal klicken: beenden)">• Liste</button>
+      <button type="button" data-befehl="insertOrderedList" title="Nummerierte Aufzählung 1., 2., 3. beginnen">1. Liste</button>
+      <button type="button" data-befehl="uhrzeit" title="Neue Zeile mit der jetzigen Uhrzeit beginnen – z. B. im Termin: wann wurde was gesagt">🕑 Uhrzeit</button>
       <button type="button" data-befehl="zeitmarke" id="ms-zeitmarke" hidden title="Stelle der laufenden Aufnahme einfügen – später anklicken springt dorthin">⏱ Stelle der Aufnahme</button>
-      <button type="button" data-befehl="einlegen" title="Diese Notiz als eigenes Blatt auf den Arbeitstisch legen (Einlegeblatt)">📄 Als Blatt auf den Tisch</button>
-      <button type="button" data-befehl="drucken" title="Drucken oder als PDF speichern">Drucken</button>
-      <button type="button" id="ms-zu" class="haupt">Zuklappen</button>
+      <span class="ms-extra" id="ms-extra"></span>
+      <button type="button" data-befehl="drucken" title="Drucken – oder im Druckfenster als PDF speichern">Drucken</button>
+      <button type="button" id="ms-zu" class="haupt" title="Schreibblock zuklappen – alles ist schon gespeichert">Zuklappen</button>
     </div>
   </div>
   <div class="ms-mitte"><div class="ms-papier" id="ms-papier" contenteditable="true" spellcheck="true"></div></div>
@@ -108,6 +113,7 @@
       <div class="t" id="leser-titel"></div>
       <div class="d" id="leser-datei"></div>
     </div>
+    <button type="button" class="lupe-aus" id="lupe-aus" hidden title="Die Lupe ausschalten">🔍 Die Lupe ist an – <b>hier ausschalten ✕</b></button>
   </div>
   <div class="leser-mitte" id="leser-mitte">
     <button type="button" class="blaettern" id="zurueck" title="Vorige Seite">‹</button>
@@ -115,6 +121,7 @@
     <button type="button" class="blaettern" id="vor" title="Nächste Seite">›</button>
   </div>
   <div class="rolle" id="rolle" hidden></div>
+  <div class="schnell" id="schnell" hidden title="Schnell blättern: den gelben Griff nach oben oder unten ziehen – oder auf die Leiste klicken"><div class="schnell-griff" id="schnell-griff">S. 1</div><div class="schnell-blase" id="schnell-blase" hidden></div></div>
   <div class="leser-fuss" id="leser-fuss">
     <span id="fuss-seite">Seite <input id="seitennr" type="number" min="1" value="1"> von <span id="seitenzahl">1</span></span>
     <span id="fuss-blatt"></span>
