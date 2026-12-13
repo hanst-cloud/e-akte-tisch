@@ -1,4 +1,6 @@
-// Akten-Tisch – Oberfläche
+// E-Akte-Tisch – Oberfläche
+// Stand 13.12.2026: Werkzeugkiste auf jeder Ebene, Leser in drei Stufen (aufgeschlagen, Vollbild = halber Bildschirm,
+// ganz groß), Gehe zu, Lesen/Schreiben nebeneinander, Exzerpt, Einlegeblätter, Blattzahlen, Müll, Buch-Ausgabe, Beweismittel.
 import * as pdfjs from './vendor/pdfjs/pdf.min.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdfjs/pdf.worker.min.mjs';
 
@@ -7,16 +9,21 @@ const FARBEN = ['#d64541', '#e67e22', '#f1c40f', '#27ae60', '#2e86de', '#8e44ad'
 const BREITE = 170;          // Blattbreite bei Größe 1
 const VERHAELTNIS = 1.414;   // DIN A4
 const ABSTAND_X = 70, ABSTAND_Y = 110, RAND = 40;
+const RECHTS_FREI = 250;     // rechts auf dem Tisch: Werkzeugkiste, Rekorder, Schreibblock
 
 let akte = null;             // { id, name, dokumente: [...], zustand }
-let aktiverTisch = 'haupt';  // 'haupt' oder Dateiname des Schriftsatzes, dessen Anlagen gezeigt werden
-let leserDok = null, leserSeite = 1, leserRender = null;
+let aktiverTisch = 'haupt';  // 'haupt', 'teppich' (Müll), 'exzerpt' oder Dateiname des Schriftsatzes (Anlagentisch)
 const MARKFARBEN = ['#ffeb3b', '#8bc34a', '#f48fb1', '#81d4fa', '#ffb74d'];
 let lupeZoom = Number(localStorage.getItem('lupeZoom')) || 1.6; // mit dem Mausrad in der Lupe verstellbar
 let lupeLetzte = null;
 let modus = null;            // null, 'lupe', 'mark' oder 'notiz'
 let markFarbe = MARKFARBEN[0];
-let leserPdfSeite = null, leserScale = 1, lupeQuelle = null, lupeAuftrag = 0;
+const TEPPICH = 'teppich';   // Müll (früher „Unter dem Teppich“): weggelegt, nicht gelöscht
+const EXZERPT = 'exzerpt';
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const deDatum = (iso) => (iso ? iso.split('-').reverse().join('.') : '');
+const neueId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const textAusHtml = (h) => { const d = document.createElement('div'); d.innerHTML = h ?? ''; d.querySelectorAll('br,p,div,li,h2,h3,tr').forEach((x) => x.append('\n')); return d.textContent.replace(/\n{3,}/g, '\n\n').trim(); };
 
 // ---------- Zustand (wird in tisch.json im Aktenordner gespeichert) ----------
 const z = () => akte.zustand;
@@ -31,7 +38,37 @@ function speichern() {
     await fetch(`/api/zustand?akte=${encodeURIComponent(akte.id)}`, { method: 'PUT', body: JSON.stringify(z()) });
   }, 400);
 }
+async function sofortSpeichern() {
+  clearTimeout(speicherTimer);
+  await fetch(`/api/zustand?akte=${encodeURIComponent(akte.id)}`, { method: 'PUT', body: JSON.stringify(z()) });
+}
 const groesse = () => z().groesse ?? 1;
+
+// ---------- Symbole ----------
+const SYM = {
+  lupe: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/>',
+  mark: '<path d="M3 21h9"/><path d="M14.5 3.5l6 6L11 19H5v-6z"/>',
+  notiz: '<path d="M5 4h14v10l-6 6H5z"/><path d="M13 20v-6h6"/>',
+  lz: '<path d="M7 3h10v18l-5-4-5 4z"/>',
+  gehe: '<path d="M4 12h15"/><path d="M13 6l6 6-6 6"/>',
+  exzerpt: '<path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/>',
+  einlage: '<path d="M7 3h11v18H7z"/><path d="M10 8h5M10 12h5M10 16h3"/><path d="M3 7v10"/>',
+  blatt: '<path d="M9 4L7 20M17 4l-2 16M4 9h16M3 15h16"/>',
+  vollbild: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  kleiner: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+  minimieren: '<rect x="5" y="9" width="14" height="10" rx="1"/><path d="M8 5h8"/>',
+  zu: '<path d="M4 7h16v12H4z"/><path d="M4 7l8 6 8-6"/>',
+  muell: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  ordnen: '<rect x="4" y="4" width="6" height="7"/><rect x="14" y="4" width="6" height="7"/><rect x="4" y="14" width="6" height="7"/><rect x="14" y="14" width="6" height="7"/>',
+  farbe: '<path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-2 0-3 3 0 4-1 3-3 3-5c0-4-4-7-9-7z"/><circle cx="7.5" cy="11" r="1.3"/><circle cx="11" cy="7" r="1.3"/><circle cx="16" cy="8.5" r="1.3"/>',
+  koffer: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V4h6v3"/>',
+  buch: '<path d="M3 5h7a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H3z"/><path d="M21 5h-7a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h7z"/>',
+  zurueck: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+  mehr: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+};
+const ikon = (n) => `<svg viewBox="0 0 24 24" class="ik" aria-hidden="true">${SYM[n] ?? ''}</svg>`;
 
 // ---------- PDFs laden und zeichnen ----------
 const pdfCache = new Map();
@@ -69,7 +106,7 @@ async function ladeAktenliste(wunsch) {
   const sel = $('akte');
   sel.innerHTML = '';
   for (const a of r.akten) sel.add(new Option(a.name, a.id));
-  if (!r.akten.length) { pruefeEingang(); zeigeHinweis(`Noch keine Akte da.<br>Ziehen Sie ein PDF der Prozessakte hierher<br>oder legen Sie PDFs in den Ordner<br><b>${r.ordner}</b>.`); return; }
+  if (!r.akten.length) { akte = null; pruefeEingang(); baueKiste(); zeigeHinweis(`Noch keine Akte da.<br>Ziehen Sie ein PDF der Prozessakte hierher<br>oder legen Sie PDFs in den Ordner<br><b>${esc(r.ordner)}</b>.`); return; }
   const id = wunsch ?? localStorage.getItem('akte');
   sel.value = r.akten.some((a) => a.id === id) ? id : r.akten[0].id;
   await oeffneAkte(sel.value);
@@ -77,22 +114,25 @@ async function ladeAktenliste(wunsch) {
 async function oeffneAkte(id) {
   akte = await (await fetch(`/api/akte?id=${encodeURIComponent(id)}`)).json();
   localStorage.setItem('akte', id);
-  aktiverTisch = z().aktiverTisch && (z().aktiverTisch === 'haupt' || z().aktiverTisch === TEPPICH || akte.dokumente.some((d) => d.datei === z().aktiverTisch)) ? z().aktiverTisch : 'haupt';
+  const at = z().aktiverTisch;
+  aktiverTisch = at && (at === 'haupt' || at === TEPPICH || at === EXZERPT || akte.dokumente.some((d) => d.datei === at)) ? at : 'haupt';
   z().offeneTische = (z().offeneTische ?? []).filter((t) => akte.dokumente.some((d) => d.datei === t));
-  zeichneReiter(); zeichneTisch(); pruefeEingang(); zeigeMitnehmenKnopf?.(); if ($('mitnehmen-info') && !$('mitnehmen-info').hidden) $('mitnehmen-info').hidden = true;
+  zeichneReiter(); zeichneTisch(); pruefeEingang(); zeigeMitnehmenKnopf(); $('mitnehmen-info').hidden = true;
 }
 
 // ---------- Reiter ----------
 const dokument = (datei) => akte.dokumente.find((d) => d.datei === datei);
-const unterTeppich = (d) => !!z().dokumente?.[d.datei]?.teppich; // dritte Ebene: weggelegt, nicht gelöscht
+const unterTeppich = (d) => !!z().dokumente?.[d.datei]?.teppich;
 const anlagenVon = (datei) => akte.dokumente.filter((d) => d.art === 'anlage' && d.parent === datei && !unterTeppich(d));
-const TEPPICH = 'teppich';
+const einlagen = () => (z().einlagen ??= []);
+const exzerpt = () => (z().exzerpt ??= []);
+const einlagenIn = (datei, nach) => einlagen().filter((e) => !e.teppich && e.in?.datei === datei && e.in.nach === nach);
 function zeichneReiter() {
   const nav = $('reiter'); nav.innerHTML = '';
-  const knopf = (text, id, schliessbar) => {
+  const knopf = (text, id, schliessbar, klasse, titel) => {
     const b = document.createElement('button'); b.type = 'button';
-    b.className = aktiverTisch === id ? 'aktiv' : '';
-    b.append(text);
+    b.className = (aktiverTisch === id ? 'aktiv ' : '') + (klasse ?? '');
+    b.append(text); b.dataset.ziel = id; if (titel) b.title = titel;
     b.onclick = () => wechsleTisch(id);
     if (schliessbar) {
       const x = document.createElement('span'); x.className = 'zu'; x.textContent = '✕'; x.title = 'Anlagentisch schließen';
@@ -102,17 +142,18 @@ function zeichneReiter() {
     nav.append(b);
   };
   knopf('Arbeitstisch', 'haupt', false);
-  for (const t of (z().offeneTische ?? []).filter((t) => t !== TEPPICH)) knopf('Anlagen ' + (dokument(t)?.titel ?? t), t, true);
-  const n = akte.dokumente.filter(unterTeppich).length;
-  knopf(`🧹 Unter dem Teppich${n ? ' (' + n + ')' : ''}`, TEPPICH, false);
-  const t = nav.lastElementChild; t.classList.add('teppich-reiter');
-  t.title = 'Blätter, die Sie hierher ziehen, verschwinden vom Tisch, bleiben aber in der Akte. Zurückholen: Blatt auf „Arbeitstisch“ ziehen.';
-  // Reiter sind Ziele zum Hinziehen
-  nav.querySelectorAll('button').forEach((b, i) => { b.dataset.ziel = i === 0 ? 'haupt' : b === t ? TEPPICH : (z().offeneTische ?? []).filter((x) => x !== TEPPICH)[i - 1]; });
+  for (const t of (z().offeneTische ?? [])) knopf('Anlagen ' + (dokument(t)?.titel ?? t), t, true);
+  const nE = exzerpt().filter((x) => dokument(x.datei)).length;
+  knopf(`📑 Exzerpt${nE ? ' (' + nE + ')' : ''}`, EXZERPT, false, 'exzerpt-reiter',
+    'Ausgewählte Seiten aus der Akte (im Dokument: Werkzeugkiste „Ins Exzerpt“). Jede Seite trägt einen Stempel mit Dokument und Seite.');
+  const nM = akte.dokumente.filter(unterTeppich).length + einlagen().filter((e) => e.teppich).length;
+  knopf(`🗑 Müll${nM ? ' (' + nM + ')' : ''}`, TEPPICH, false, 'teppich-reiter',
+    'Weggeworfene Blätter liegen hier – nichts ist gelöscht. Zurückholen: ↩ am Blatt oder Blatt auf „Arbeitstisch“ ziehen.');
 }
-/** Blatt auf einen anderen Tisch legen: 'haupt', TEPPICH oder Dateiname eines Schriftsatzes (dann Anlage) */
+/** Blatt auf einen anderen Tisch legen: 'haupt', TEPPICH (Müll), EXZERPT (oben liegende Seite) oder Schriftsatz (dann Anlage) */
 async function verlegeBlatt(datei, ziel) {
   const s = dz(datei), d = dokument(datei);
+  if (ziel === EXZERPT) { legeInsExzerpt(datei, [s.seite ?? 1]); return; }
   if (ziel === TEPPICH) { if (s.teppich) return; s.teppich = true; }
   else {
     if (ziel === datei) return;
@@ -122,13 +163,16 @@ async function verlegeBlatt(datei, ziel) {
     delete s.teppich; s.parent = neuParent;
   }
   delete s.x; delete s.y; // auf dem neuen Tisch frei hinlegen
-  clearTimeout(speicherTimer);
-  await fetch(`/api/zustand?akte=${encodeURIComponent(akte.id)}`, { method: 'PUT', body: JSON.stringify(z()) });
+  await sofortSpeichern();
   await oeffneAkte(akte.id);
+}
+async function holeAusDemMuell(datei) {
+  const s = dz(datei); delete s.teppich; delete s.x; delete s.y;
+  await sofortSpeichern(); await oeffneAkte(akte.id);
 }
 function wechsleTisch(id) {
   aktiverTisch = id; z().aktiverTisch = id;
-  if (id !== 'haupt' && id !== TEPPICH && !(z().offeneTische ??= []).includes(id)) z().offeneTische.push(id);
+  if (id !== 'haupt' && id !== TEPPICH && id !== EXZERPT && !(z().offeneTische ??= []).includes(id)) z().offeneTische.push(id);
   speichern(); zeichneReiter(); zeichneTisch(); $('tisch').scrollTo(0, 0);
 }
 function schliesseTisch(id) {
@@ -140,43 +184,65 @@ function schliesseTisch(id) {
 
 // ---------- Der Tisch ----------
 function zeigeHinweis(html) { const h = $('hinweis'); h.innerHTML = html; h.hidden = !html; }
-function blaetterAufTisch() {
-  if (aktiverTisch === TEPPICH) return akte.dokumente.filter(unterTeppich);
-  return aktiverTisch === 'haupt' ? akte.dokumente.filter((d) => d.art !== 'anlage' && !unterTeppich(d)) : anlagenVon(aktiverTisch);
+/** Karten auf dem aktiven Tisch: Dokumente, Exzerpt-Seiten oder Einlegeblätter – jede mit eigener Lage (x, y) */
+function kartenAufTisch() {
+  const dok = (d) => ({ art: 'dok', d, s: dz(d.datei) });
+  const ein = (e) => ({ art: 'ein', e, s: e });
+  if (aktiverTisch === TEPPICH) return [...akte.dokumente.filter(unterTeppich).map(dok), ...einlagen().filter((e) => e.teppich).map(ein)];
+  if (aktiverTisch === EXZERPT) return exzerpt().filter((x) => dokument(x.datei)).map((x) => ({ art: 'exz', x, s: x }));
+  if (aktiverTisch === 'haupt') return [...akte.dokumente.filter((d) => d.art !== 'anlage' && !unterTeppich(d)).map(dok),
+    ...einlagen().filter((e) => !e.teppich && !e.in).map(ein)];
+  return anlagenVon(aktiverTisch).map(dok);
 }
-function legeAus(docs, nurFehlende) {
+function legeAus(karten, nurFehlende) {
   const g = groesse();
   const b = BREITE, h = BREITE * VERHAELTNIS;
-  const spalten = Math.max(1, Math.floor(($('tisch').clientWidth / g - RAND) / (b + ABSTAND_X)));
+  const spalten = Math.max(1, Math.floor((($('tisch').clientWidth - RECHTS_FREI) / g - RAND) / (b + ABSTAND_X)));
   let i = 0;
-  const belegt = (x, y) => docs.some((d) => { const s = z().dokumente?.[d.datei]; return s && s.x !== undefined && Math.abs(s.x - x) < b && Math.abs(s.y - y) < h; });
-  for (const d of docs) {
-    const s = dz(d.datei);
-    if (nurFehlende && s.x !== undefined) continue;
+  const belegt = (x, y) => karten.some((k) => k.s.x !== undefined && Math.abs(k.s.x - x) < b && Math.abs(k.s.y - y) < h);
+  for (const k of karten) {
+    if (nurFehlende && k.s.x !== undefined) continue;
     let x, y;
     do { x = RAND + (i % spalten) * (b + ABSTAND_X); y = RAND + 10 + Math.floor(i / spalten) * (h + ABSTAND_Y); i++; } while (nurFehlende && belegt(x, y));
-    s.x = x; s.y = y;
+    k.s.x = x; k.s.y = y;
   }
 }
 function zeichneTisch() {
   const platte = $('platte'); platte.innerHTML = '';
-  const docs = blaetterAufTisch();
-  zeigeHinweis(docs.length ? '' : (aktiverTisch === 'haupt' ? 'Diese Akte ist leer.' : aktiverTisch === TEPPICH ? 'Unter dem Teppich liegt nichts.<br><br>Ziehen Sie ein Blatt auf diesen Reiter, um es wegzulegen. Es bleibt in der Akte und kann jederzeit zurück: Blatt auf „Arbeitstisch“ ziehen.' : 'Zu diesem Schriftsatz gibt es keine Anlagen.'));
-  // Gesamtakte mit Inhaltsverzeichnis, noch nicht zerlegt? Dann gleich anbieten.
-  if (aktiverTisch === 'haupt' && docs.length === 1 && docs[0].gliederung > 1) {
-    zeigeHinweis(`Das ist eine ganze Prozessakte in einer Datei (${docs[0].seiten} Seiten, ${docs[0].gliederung} Dokumente im Inhaltsverzeichnis).<br><br>
+  if (!akte) return;
+  const karten = kartenAufTisch();
+  zeigeHinweis(karten.length ? '' : aktiverTisch === 'haupt' ? 'Diese Akte ist leer.'
+    : aktiverTisch === TEPPICH ? 'Der Müll ist leer.<br><br>Wegwerfen: am Blatt auf 🗑 klicken oder das Blatt auf diesen Reiter ziehen. Nichts wird gelöscht – mit ↩ holen Sie es zurück.'
+    : aktiverTisch === EXZERPT ? 'Das Exzerpt ist noch leer.<br><br>Schlagen Sie ein Dokument auf und klicken Sie in der Werkzeugkiste auf „Ins Exzerpt“. Die Seite kommt hierher, mit Stempel: Dokument und Seite.'
+    : 'Zu diesem Schriftsatz gibt es keine Anlagen.');
+  if (aktiverTisch === 'haupt' && karten.length === 1 && karten[0].art === 'dok' && karten[0].d.gliederung > 1) {
+    const d0 = karten[0].d;
+    zeigeHinweis(`Das ist eine ganze Prozessakte in einer Datei (${d0.seiten} Seiten, ${d0.gliederung} Dokumente im Inhaltsverzeichnis).<br><br>
       <button type="button" id="jetzt-zerlegen" style="font-size:18px;padding:10px 18px;border-radius:8px;border:0;background:#f1c40f;font-weight:700;cursor:pointer">In Schriftsätze und Anlagen zerlegen</button>`);
-    $('jetzt-zerlegen').onclick = () => zerlegeDatei(docs[0].datei);
+    $('jetzt-zerlegen').onclick = () => zerlegeDatei(d0.datei);
   }
-  if (docs.some((d) => z().dokumente?.[d.datei]?.x === undefined)) { legeAus(docs, true); speichern(); }
+  if (karten.some((k) => k.s.x === undefined)) { legeAus(karten, true); speichern(); }
   const g = groesse(); let maxX = 0, maxY = 0;
-  for (const d of docs) { const el = baueBlatt(d, g); platte.append(el); const s = dz(d.datei); maxX = Math.max(maxX, s.x); maxY = Math.max(maxY, s.y); }
+  for (const k of karten) {
+    const el = k.art === 'dok' ? baueBlatt(k.d, g) : k.art === 'exz' ? baueExzerptBlatt(k.x, g) : baueEinlageBlatt(k.e, g);
+    platte.append(el); maxX = Math.max(maxX, k.s.x); maxY = Math.max(maxY, k.s.y);
+  }
   platte.style.width = (maxX * g + BREITE * g + 400) + 'px';
   platte.style.height = (maxY * g + BREITE * VERHAELTNIS * g + 300) + 'px';
-  zeigeBlock();
+  zeigeBlock(); baueKiste();
+  $('geraete').hidden = !akte || aktiverTisch !== 'haupt' || offen() || !$('mitschrift').hidden;
 }
 
 const KLAMMER_SVG = `<svg viewBox="0 0 40 70" aria-hidden="true"><path d="M14 58 V14 a8 8 0 0 1 16 0 V52 a12 12 0 0 1 -24 0 V20" fill="none" stroke="#e8e8e8" stroke-width="4.5" stroke-linecap="round"/><path d="M14 58 V14 a8 8 0 0 1 16 0 V52 a12 12 0 0 1 -24 0 V20" fill="none" stroke="#c0392b" stroke-width="2.5" stroke-linecap="round"/></svg>`;
+
+/** Kleiner Knopf oben am Blatt: wegwerfen (in den Müll) bzw. im Müll: zurückholen */
+function eckKnopf(el, art, titel, tun) {
+  const k = document.createElement('button'); k.type = 'button'; k.className = 'eck ' + art; k.title = titel;
+  k.innerHTML = art === 'zurueck' ? ikon('zurueck') : ikon('muell');
+  k.onpointerdown = (e) => e.stopPropagation();
+  k.onclick = (e) => { e.stopPropagation(); tun(); };
+  el.querySelector('.papier').append(k);
+}
 
 function baueBlatt(d, g) {
   const s = dz(d.datei);
@@ -192,23 +258,23 @@ function baueBlatt(d, g) {
   if (s.neu) papier.insertAdjacentHTML('beforeend', '<div class="neu-marke" title="Nachgereicht – verschwindet nach dem ersten Aufschlagen">NEU</div>');
   const seite = s.seite ?? 1;
   vorschau(canvas, d.datei, seite, b);
-  // Markierungen und Notizen der obenliegenden Seite auch auf dem kleinen Blatt zeigen
   const ueber = document.createElement('div'); ueber.className = 'ueberlagerung';
   for (const m of (s.markierungen ?? []).filter((m) => m.seite === seite)) {
-    const el = document.createElement('div'); el.className = 'm';
-    Object.assign(el.style, { left: prozent(m.x), top: prozent(m.y), width: prozent(m.w), height: prozent(m.h), background: m.farbe });
-    ueber.append(el);
+    const x = document.createElement('div'); x.className = 'm';
+    Object.assign(x.style, { left: prozent(m.x), top: prozent(m.y), width: prozent(m.w), height: prozent(m.h), background: m.farbe });
+    ueber.append(x);
   }
   for (const n of (s.notizen ?? []).filter((n) => n.seite === seite)) {
-    const el = document.createElement('div'); el.className = 'n'; el.style.left = prozent(n.x); el.style.top = prozent(n.y);
-    ueber.append(el);
+    const x = document.createElement('div'); x.className = 'n'; x.style.left = prozent(n.x); x.style.top = prozent(n.y);
+    ueber.append(x);
   }
   papier.append(ueber);
-  if (seite > 1) papier.insertAdjacentHTML('beforeend', `<div class="seitenmarke">S. ${seite} / ${d.seiten || '?'}</div>`);
-  // Lesezeichen ragen rechts heraus
+  const bl = blattLabels(d.datei);
+  const nEin = einlagen().filter((e) => !e.teppich && e.in?.datei === d.datei).length;
+  if (seite > 1 || bl) papier.insertAdjacentHTML('beforeend', `<div class="seitenmarke">S. ${seite} / ${d.seiten || '?'}${bl ? ' · Bl. ' + esc(bl[seite - 1] ?? '') : ''}</div>`);
+  if (nEin) papier.insertAdjacentHTML('beforeend', `<div class="einlage-marke" title="${nEin} von Ihnen eingelegte${nEin > 1 ? ' Blätter' : 's Blatt'}">📄 ${nEin}</div>`);
   papier.append(lesezeichenReihe(d, s, h, false));
   el.append(papier);
-  // Büroklammer für die Anlagen
   const anl = aktiverTisch === 'haupt' ? anlagenVon(d.datei) : [];
   if (anl.length) {
     const k = document.createElement('button'); k.type = 'button'; k.className = 'klammer';
@@ -218,11 +284,65 @@ function baueBlatt(d, g) {
     k.onpointerdown = (e) => e.stopPropagation();
     el.append(k);
   }
-  const datum = d.datum ? d.datum.split('-').reverse().join('.') : '';
+  const datum = d.datum ? deDatum(d.datum) : '';
   el.insertAdjacentHTML('beforeend', `<div class="beschriftung${d.art !== 'anlage' && d.herkunft ? ' von-' + d.herkunft : ''}"><div class="t"></div><div class="d"></div></div>`);
   el.querySelector('.beschriftung .t').textContent = d.titel;
   el.querySelector('.beschriftung .d').textContent = d.bezeichnung && d.bezeichnung !== d.titel ? d.bezeichnung : (datum + (d.zeit ? ' ' + d.zeit : ''));
-  ziehbar(el, papier, d);
+  if (aktiverTisch === TEPPICH) eckKnopf(el, 'zurueck', 'Zurückholen – das Blatt kommt wieder dorthin, wo es lag', () => holeAusDemMuell(d.datei));
+  else eckKnopf(el, 'weg', 'In den Müll – nichts wird gelöscht, Sie können es zurückholen', () => verlegeBlatt(d.datei, TEPPICH));
+  ziehbar(el, papier, s, {
+    klick: () => oeffneLeser(d, s.seite ?? 1),
+    reiter: (ziel) => verlegeBlatt(d.datei, ziel),
+  });
+  return el;
+}
+
+function baueExzerptBlatt(x, g) {
+  const d = dokument(x.datei);
+  const b = BREITE * g, h = b * VERHAELTNIS;
+  const el = document.createElement('div');
+  el.className = 'blatt exz'; el.style.left = x.x * g + 'px'; el.style.top = x.y * g + 'px'; el.style.width = b + 'px';
+  const papier = document.createElement('div'); papier.className = 'papier'; papier.style.height = h + 'px';
+  papier.title = 'Anklicken zum Lesen – festhalten und ziehen zum Verschieben';
+  const canvas = document.createElement('canvas'); papier.append(canvas);
+  vorschau(canvas, x.datei, x.seite, b);
+  papier.insertAdjacentHTML('beforeend', `<div class="stempel klein">${esc(stempelText(x.datei, x.seite))}</div>`);
+  el.append(papier);
+  el.insertAdjacentHTML('beforeend', `<div class="beschriftung"><div class="t"></div><div class="d"></div></div>`);
+  el.querySelector('.beschriftung .t').textContent = `${d.titel}, S. ${x.seite}`;
+  el.querySelector('.beschriftung .d').textContent = d.datum ? deDatum(d.datum) : '';
+  eckKnopf(el, 'weg', 'Aus dem Exzerpt nehmen (das Dokument selbst bleibt unverändert)', () => nimmAusExzerpt(x.id));
+  ziehbar(el, papier, x, {
+    klick: () => oeffneQuelle({ art: 'exzerpt' }, { index: exzerpt().filter((y) => dokument(y.datei)).indexOf(x) }),
+    reiter: (ziel) => { if (ziel === TEPPICH) nimmAusExzerpt(x.id); },
+  });
+  return el;
+}
+
+function baueEinlageBlatt(e, g) {
+  const b = BREITE * g, h = b * VERHAELTNIS;
+  const el = document.createElement('div');
+  el.className = 'blatt ein'; el.style.left = e.x * g + 'px'; el.style.top = e.y * g + 'px'; el.style.width = b + 'px';
+  const papier = document.createElement('div'); papier.className = 'papier einlage-papier'; papier.style.height = h + 'px';
+  papier.title = 'Eingelegtes Blatt (von Ihnen) – anklicken zum Lesen und Schreiben. Auf ein Dokument ziehen: wird dort eingelegt.';
+  papier.innerHTML = `<div class="einlage-band">Eingelegt</div><div class="einlage-vorschau" style="font-size:${7 * g}px"></div>`;
+  papier.querySelector('.einlage-vorschau').textContent = textAusHtml(e.html).slice(0, 600);
+  el.append(papier);
+  el.insertAdjacentHTML('beforeend', `<div class="beschriftung von-ein"><div class="t"></div><div class="d">Einlegeblatt</div></div>`);
+  el.querySelector('.beschriftung .t').textContent = e.titel || 'Einlegeblatt';
+  if (e.teppich) eckKnopf(el, 'zurueck', 'Zurückholen auf den Arbeitstisch', async () => { delete e.teppich; delete e.x; await sofortSpeichern(); zeichneReiter(); zeichneTisch(); });
+  else eckKnopf(el, 'weg', 'In den Müll – nichts wird gelöscht', async () => { e.teppich = true; delete e.x; await sofortSpeichern(); zeichneReiter(); zeichneTisch(); });
+  ziehbar(el, papier, e, {
+    klick: () => oeffneQuelle({ art: 'einlage', id: e.id }),
+    reiter: async (ziel) => { if (ziel === TEPPICH) e.teppich = true; else if (ziel === 'haupt') delete e.teppich; else return; delete e.x; await sofortSpeichern(); zeichneReiter(); zeichneTisch(); },
+    aufBlatt: async (blattEl) => { // auf ein Dokument gezogen: hinter die oben liegende Seite einlegen
+      const datei = blattEl.dataset.datei; if (!datei) return false;
+      e.in = { datei, nach: dz(datei).seite ?? 1 }; delete e.x; delete e.y;
+      await sofortSpeichern(); zeichneTisch();
+      zeigeMeldung(`Eingelegt in „${dokument(datei).titel}“ hinter Seite ${e.in.nach}.`);
+      return true;
+    },
+  });
   return el;
 }
 
@@ -233,167 +353,404 @@ function lesezeichenReihe(d, s, hoehe, gross) {
   let letztes = -hz;
   for (const l of lz) {
     const anteil = d.seiten > 1 ? (l.seite - 1) / (d.seiten - 1) : 0;
-    let top = Math.max(letztes + hz, Math.min(hoehe - hz, anteil * (hoehe - hz)));
+    const top = Math.max(letztes + hz, Math.min(hoehe - hz, anteil * (hoehe - hz)));
     letztes = top;
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'lz' + (gross && l.seite === leserSeite ? ' hier' : '');
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'lz' + (gross && l.seite === aktuelleSeite() ? ' hier' : '');
     b.style.top = top + 'px'; b.style.background = l.farbe; b.textContent = 'S. ' + l.seite;
     b.title = 'Lesezeichen Seite ' + l.seite;
     b.onpointerdown = (e) => e.stopPropagation();
-    b.onclick = (e) => { e.stopPropagation(); if (gross) zeigeSeite(l.seite); else oeffneLeser(d, l.seite); };
+    b.onclick = (e) => { e.stopPropagation(); if (gross) geheZuSeite(l.seite); else oeffneLeser(d, l.seite); };
     reihe.append(b);
   }
   return reihe;
 }
 
-// Verschieben mit der Maus; ein kurzer Klick ohne Bewegung schlägt das Dokument auf
-function ziehbar(el, griff, d) {
+/**
+ * Verschieben mit der Maus; ein kurzer Klick ohne Bewegung schlägt auf.
+ * s: Lage {x, y}; tun.klick(), tun.reiter(ziel) beim Loslassen über einem Reiter, tun.aufBlatt(el) über einem anderen Blatt.
+ */
+function ziehbar(el, griff, s, tun) {
   griff.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    const s = dz(d.datei), g = groesse();
+    const g = groesse();
     const start = { x: e.clientX, y: e.clientY, sx: s.x, sy: s.y };
     let gezogen = false;
     griff.setPointerCapture(e.pointerId);
     const letzte = { x: e.clientX, y: e.clientY };
+    const unter = (x, y) => document.elementsFromPoint(x, y).filter((n) => !el.contains(n));
     const bewegen = (m) => {
       letzte.x = m.clientX; letzte.y = m.clientY;
-      const ueber = document.elementsFromPoint(m.clientX, m.clientY).find((x) => x.matches?.('.reiter button'));
-      document.querySelectorAll('.reiter button').forEach((b) => b.classList.toggle('ziel', b === ueber));
+      const hier = unter(m.clientX, m.clientY);
+      const reiter = hier.find((x) => x.matches?.('.reiter button'));
+      document.querySelectorAll('.reiter button').forEach((b) => b.classList.toggle('ziel', b === reiter));
+      const blatt = tun.aufBlatt && hier.find((x) => x.matches?.('.blatt[data-datei]'));
+      document.querySelectorAll('.blatt.ziel').forEach((b) => b !== blatt && b.classList.remove('ziel'));
+      if (blatt) blatt.classList.add('ziel');
       const dx = m.clientX - start.x, dy = m.clientY - start.y;
       if (!gezogen && Math.hypot(dx, dy) < 5) return;
       if (!gezogen) { gezogen = true; el.classList.add('zieht'); el.style.zIndex = 10; }
       s.x = Math.max(0, start.sx + dx / g); s.y = Math.max(0, start.sy + dy / g);
       el.style.left = s.x * g + 'px'; el.style.top = s.y * g + 'px';
     };
-    const los = () => {
+    const los = async () => {
       griff.removeEventListener('pointermove', bewegen); griff.removeEventListener('pointerup', los); griff.removeEventListener('pointercancel', los);
       el.classList.remove('zieht'); el.style.zIndex = '';
-      document.querySelectorAll('.reiter button.ziel').forEach((b) => b.classList.remove('ziel'));
-      const reiter = gezogen && document.elementsFromPoint(letzte.x, letzte.y).find((x) => x.matches?.('.reiter button'));
-      if (reiter) { s.x = start.sx; s.y = start.sy; verlegeBlatt(d.datei, reiter.dataset.ziel); return; }
-      if (gezogen) speichern(); else oeffneLeser(d, s.seite ?? 1);
+      document.querySelectorAll('.reiter button.ziel, .blatt.ziel').forEach((b) => b.classList.remove('ziel'));
+      if (!gezogen) { tun.klick(); return; }
+      const hier = unter(letzte.x, letzte.y);
+      const reiter = hier.find((x) => x.matches?.('.reiter button'));
+      if (reiter) { s.x = start.sx; s.y = start.sy; tun.reiter?.(reiter.dataset.ziel); return; }
+      const blatt = tun.aufBlatt && hier.find((x) => x.matches?.('.blatt[data-datei]'));
+      if (blatt && await tun.aufBlatt(blatt)) return;
+      speichern();
     };
     griff.addEventListener('pointermove', bewegen); griff.addEventListener('pointerup', los); griff.addEventListener('pointercancel', los);
   });
 }
 
-// ---------- Aufgeschlagenes Dokument ----------
-async function oeffneLeser(d, seite) {
-  leserDok = d; $('leser').hidden = false;
-  if (dz(d.datei).neu) { delete dz(d.datei).neu; speichern(); }
-  $('leser-titel').textContent = d.titel;
-  $('leser-datei').textContent = d.bezeichnung ?? d.datei;
+// ---------- Blattzahlen (Paginierung, z. B. Ermittlungsakten) ----------
+/** Blattzahl je Seite: ab Startzahl; mit Rückseiten jede zweite Seite „nR“; von Hand korrigierbar je Seite. */
+function blattLabels(datei) {
+  const b = z().dokumente?.[datei]?.blatt; const d = dokument(datei);
+  if (!b || !d) return null;
+  const n0 = d.seiten || 0, marken = b.marken ?? {};
+  const out = []; let n = (b.ab ?? 1) - 1, letzteVorder = false;
+  for (let p = 1; p <= n0; p++) {
+    const m = marken[p] ?? {};
+    if (m.blatt != null) { n = m.blatt - 1; letzteVorder = false; }
+    const rueck = m.rueck ? true : m.vorder || m.blatt != null ? false : (b.rueck && letzteVorder);
+    if (rueck && n >= 1) { out.push(n + 'R'); letzteVorder = false; } else { n++; out.push(String(n)); letzteVorder = true; }
+  }
+  return out;
+}
+function stempelText(datei, seite) {
+  const d = dokument(datei); const bl = blattLabels(datei);
+  return `${d?.titel ?? datei}${d?.datum ? ' vom ' + deDatum(d.datum) : ''} · S. ${seite}${bl ? ' · Bl. ' + bl[seite - 1] : ''}`;
+}
+
+// ---------- Leser: aufgeschlagenes Dokument, Exzerpt oder Einlegeblatt ----------
+// Stufe 1 = aufgeschlagen (eine Seite, Kiste daneben), Stufe 2 = „Vollbild“: mittlere Hälfte des Bildschirms, durchgehend,
+// Stufe 3 = ganz groß (volle Breite, Kiste und Schreibblock klein und verschiebbar). Mit offenem Schreibblock: nebeneinander.
+const L = { quelle: null, folge: [], i: 0, stufe: 1, ansichten: [], beobachter: null, treffer: [], trefferPos: -1, suchwort: '' };
+let leserDok = null; // bei einem Dokument: das Dokument
+const verhaeltnisse = new Map();
+const offen = () => !$('leser').hidden;
+const geteilt = () => offen() && !$('mitschrift').hidden;
+const eintrag = () => L.folge[L.i];
+const aktuelleSeite = () => eintrag()?.art === 'pdf' ? eintrag().seite : null;
+
+function folgeFuer(quelle) {
+  if (quelle.art === 'dok') {
+    const d = dokument(quelle.datei), n = d.seiten || 1, f = [];
+    for (let p = 0; p <= n; p++) {
+      for (const e of einlagenIn(d.datei, p)) f.push({ art: 'einlage', id: e.id });
+      if (p < n) f.push({ art: 'pdf', datei: d.datei, seite: p + 1 });
+    }
+    return f;
+  }
+  if (quelle.art === 'exzerpt') return exzerpt().filter((x) => dokument(x.datei)).map((x) => ({ art: 'pdf', datei: x.datei, seite: x.seite, exzerpt: x.id }));
+  return [{ art: 'einlage', id: quelle.id }];
+}
+async function oeffneLeser(d, seite) { await oeffneQuelle({ art: 'dok', datei: d.datei }, { seite }); }
+async function oeffneQuelle(quelle, { seite = 1, index = null, stufe = null } = {}) {
+  schliessePop(); schliesseKistePop(); if (modus) setzeModus(null);
+  L.quelle = quelle; L.treffer = []; L.trefferPos = -1;
+  leserDok = null;
+  if (quelle.art === 'dok') {
+    const d = dokument(quelle.datei); leserDok = d;
+    if (dz(d.datei).neu) { delete dz(d.datei).neu; speichern(); }
+    const pdf = await ladePdf(d.datei); d.seiten = pdf.numPages;
+    $('leser-titel').textContent = d.titel;
+    $('leser-datei').textContent = d.bezeichnung ?? d.datei;
+  } else if (quelle.art === 'exzerpt') {
+    for (const x of exzerpt()) { const d = dokument(x.datei); if (d && !d.seiten) d.seiten = (await ladePdf(d.datei)).numPages; }
+    $('leser-titel').textContent = 'Exzerpt'; $('leser-datei').textContent = `${akte.name} – ausgewählte Seiten mit Stempel`;
+  } else {
+    const e = einlagen().find((x) => x.id === quelle.id);
+    $('leser-titel').textContent = e?.titel || 'Einlegeblatt'; $('leser-datei').textContent = 'Von Ihnen eingelegtes Blatt (nicht Teil der Akte)';
+  }
+  L.folge = folgeFuer(quelle);
+  L.i = index != null ? Math.min(Math.max(0, index), L.folge.length - 1) : Math.max(0, L.folge.findIndex((e) => e.art === 'pdf' && e.seite === seite));
+  if (stufe) L.stufe = stufe; else if (!offen()) L.stufe = 1;
+  $('leser').hidden = false;
+  fuelleZuordnung();
+  ordneFlaechen();
+}
+function fuelleZuordnung() {
+  const d = leserDok;
+  $('kiste-fuss').hidden = !d;
+  if (!d) return;
   $('zerlegen').hidden = !(d.gliederung > 1);
   $('herkunft').value = d.herkunft ?? 'gegner';
   $('herkunft-feld').hidden = d.art === 'anlage';
-  // Zuordnung: Arbeitstisch oder Anlage zu …
   const sel = $('zuordnung'); sel.innerHTML = '';
   sel.add(new Option('dem Arbeitstisch', 'haupt'));
-  const mitAnlagen = anlagenVon(d.datei).length > 0; // ein Schriftsatz mit eigenen Anlagen wird keine Anlage
-  if (!mitAnlagen) for (const s of akte.dokumente.filter((x) => x.art !== 'anlage' && x.datei !== d.datei && !unterTeppich(x))) sel.add(new Option('Anlagentisch: ' + s.titel + (s.datum ? ' (' + s.datum.split('-').reverse().join('.') + ')' : ''), s.datei));
-  sel.add(new Option('🧹 unter dem Teppich (weggelegt, nicht gelöscht)', TEPPICH));
+  if (!anlagenVon(d.datei).length) for (const s of akte.dokumente.filter((x) => x.art !== 'anlage' && x.datei !== d.datei && !unterTeppich(x))) sel.add(new Option('Anlagentisch: ' + s.titel + (s.datum ? ' (' + deDatum(s.datum) + ')' : ''), s.datei));
+  sel.add(new Option('🗑 dem Müll (weggelegt, nicht gelöscht)', TEPPICH));
   sel.value = unterTeppich(d) ? TEPPICH : d.art === 'anlage' ? d.parent : 'haupt';
-  sel.disabled = false;
-  const pdf = await ladePdf(d.datei);
-  d.seiten = pdf.numPages;
-  $('seitenzahl').textContent = pdf.numPages; $('seitennr').max = pdf.numPages;
-  await zeigeSeite(seite);
-}
-async function zeigeSeite(n) {
-  const pdf = await ladePdf(leserDok.datei);
-  leserSeite = Math.min(Math.max(1, n), pdf.numPages);
-  $('seitennr').value = leserSeite;
-  $('zurueck').disabled = leserSeite <= 1; $('vor').disabled = leserSeite >= pdf.numPages;
-  const seite = await pdf.getPage(leserSeite);
-  const v1 = seite.getViewport({ scale: 1 });
-  const mitte = document.querySelector('.leser-mitte');
-  const kiste = $('kiste').offsetWidth + 22; // Werkzeugkiste rechts daneben
-  const scale = Math.min((mitte.clientHeight - 16) / v1.height, (mitte.clientWidth - 220 - kiste) / v1.width);
-  const v = seite.getViewport({ scale: scale * devicePixelRatio });
-  const c = $('seite');
-  if (leserRender) { leserRender.cancel(); leserRender = null; }
-  const puffer = document.createElement('canvas'); puffer.width = Math.round(v.width); puffer.height = Math.round(v.height);
-  leserRender = seite.render({ canvasContext: puffer.getContext('2d'), viewport: v });
-  try { await leserRender.promise; } catch { return; }
-  leserRender = null;
-  c.width = puffer.width; c.height = puffer.height; c.getContext('2d').drawImage(puffer, 0, 0);
-  c.style.width = v.width / devicePixelRatio + 'px'; c.style.height = v.height / devicePixelRatio + 'px';
-  leserPdfSeite = seite; leserScale = scale; lupeQuelle = null;
-  schliessePop();
-  zeichneLeserLesezeichen();
-  zeichneEbene();
-  if (modus === 'lupe') bereiteLupe();
 }
 
-// ---------- Markierungen und Notizen im geöffneten Dokument ----------
+/** Lage aller Flächen: Leser (Stufe), Schreibblock, Umschalter, Kiste */
+function ordneFlaechen() {
+  const leser = $('leser'), ms = $('mitschrift');
+  const g = geteilt();
+  leser.classList.remove('stufe-1', 'stufe-2', 'stufe-3', 'geteilt', 'nur-schreiben');
+  ms.classList.toggle('geteilt', g);
+  $('umschalter').hidden = !g;
+  for (const b of $('umschalter').children) b.classList.toggle('an', b.dataset.a === ansicht);
+  if (g) {
+    const r = lesAnteil(), W = innerWidth;
+    leser.classList.add('geteilt'); if (r <= 0) leser.classList.add('nur-schreiben');
+    leser.style.width = Math.round(r * W) + 'px';
+    ms.style.left = Math.round(r * W) + 'px'; ms.style.width = Math.round((1 - r) * W) + 'px';
+    ms.classList.toggle('versteckt', r >= 1);
+    const t = $('trenner-linie'); t.hidden = r <= 0 || r >= 1; t.style.left = Math.round(r * W) - 4 + 'px';
+  } else {
+    leser.style.width = ''; ms.style.left = ''; ms.style.width = ''; ms.classList.remove('versteckt'); $('trenner-linie').hidden = true;
+    if (offen()) leser.classList.add('stufe-' + L.stufe);
+  }
+  zeigeBlock();
+  $('geraete').hidden = !akte || aktiverTisch !== 'haupt' || offen() || !ms.hidden;
+  if (offen()) zeigeLeser(); else { leerLeser(); baueKiste(); }
+}
+function leerLeser() {
+  L.beobachter?.disconnect(); L.beobachter = null; L.ansichten = [];
+  $('einzel').innerHTML = ''; $('rolle').innerHTML = '';
+}
+const einzelModus = () => L.stufe === 1 && !geteilt();
+function zeigeLeser() {
+  leerLeser();
+  const einzel = einzelModus();
+  $('leser-mitte').hidden = !einzel; $('rolle').hidden = einzel;
+  baueKiste();
+  if (einzel) zeigeEinzel();
+  else baueRolle();
+}
+
+// --- Stufe 1: eine Seite, Pfeile links und rechts, Kiste daneben ---
+let einzelAuftrag = 0;
+async function zeigeEinzel() {
+  const auftrag = ++einzelAuftrag;
+  const e = eintrag(); if (!e) return;
+  const mitte = $('leser-mitte');
+  const kiste = 196 + 30;
+  const verfH = mitte.clientHeight - 16, verfB = mitte.clientWidth - 200 - kiste;
+  let verh = 1.414;
+  if (e.art === 'pdf') {
+    const seite = await (await ladePdf(e.datei)).getPage(e.seite);
+    const v1 = seite.getViewport({ scale: 1 }); verh = v1.height / v1.width;
+    verhaeltnisse.set(e.datei + '|' + e.seite, verh);
+  }
+  if (auftrag !== einzelAuftrag) return;
+  const breite = Math.max(200, Math.min(verfB, verfH / verh));
+  const v = neueAnsicht(e, L.i, breite);
+  const box = $('einzel'); box.innerHTML = ''; box.append(v.el);
+  L.ansichten = [v];
+  if (e.art === 'pdf') v.el.title = 'Anklicken zum Zuklappen';
+  if (e.art === 'pdf' && leserDok) {
+    const reihe = lesezeichenReihe(leserDok, dz(leserDok.datei), breite * verh, true); reihe.id = 'lz-gross'; v.el.append(reihe);
+  }
+  await zeichneAnsicht(v);
+  $('zurueck').disabled = L.i <= 0; $('vor').disabled = L.i >= L.folge.length - 1;
+  aktualisiereStand();
+  setzeKisteLage();
+}
+function blaettere(schritt) {
+  const n = L.i + schritt; if (n < 0 || n >= L.folge.length) return;
+  geheZuIndex(n);
+}
+
+// --- Stufe 2/3 und nebeneinander: alle Seiten untereinander, durchgehend scrollen ---
+function baueRolle() {
+  const rolle = $('rolle'); rolle.innerHTML = '';
+  // ganz groß und nebeneinander (wenn breit genug): rechts Platz für die Kiste lassen
+  const platz = (L.stufe === 3 && !geteilt()) || (geteilt() && rolle.clientWidth > 700);
+  rolle.classList.toggle('platz', platz);
+  const breite = Math.max(240, rolle.clientWidth - (platz ? 250 : 70));
+  L.ansichten = L.folge.map((e, i) => neueAnsicht(e, i, breite));
+  for (const v of L.ansichten) rolle.append(v.el);
+  L.beobachter = new IntersectionObserver((eintraege) => {
+    for (const x of eintraege) {
+      const v = x.target._ansicht;
+      if (x.isIntersecting) zeichneAnsicht(v); else if (Math.abs(v.i - L.i) > 6) leereAnsicht(v);
+    }
+  }, { root: rolle, rootMargin: '1200px 0px' });
+  for (const v of L.ansichten) L.beobachter.observe(v.el);
+  requestAnimationFrame(() => { springeInRolle(L.i); aktualisiereStand(); setzeKisteLage(); });
+}
+function springeInRolle(i, anteilY = 0) {
+  const v = L.ansichten[i]; if (!v) return;
+  const rolle = $('rolle');
+  rolle.scrollTop = v.el.offsetTop - 14 + Math.max(0, anteilY * v.el.offsetHeight - rolle.clientHeight / 3);
+}
+$('rolle').addEventListener('scroll', () => {
+  const rolle = $('rolle'); const mitte = rolle.scrollTop + rolle.clientHeight / 3;
+  let i = L.i;
+  for (const v of L.ansichten) { if (v.el.offsetTop <= mitte) i = v.i; else break; }
+  if (i !== L.i) { L.i = i; aktualisiereStand(); }
+}, { passive: true });
+
+// --- eine Seite (PDF-Seite oder Einlegeblatt) als Ansicht mit Ebene für Markierungen, Haftnotizen, Treffer ---
+function neueAnsicht(e, i, breite) {
+  const el = document.createElement('div');
+  const v = { e, i, el, breite, canvas: null, ebene: null, pdfSeite: null, scale: 1, fertig: false, laeuft: false, lupeQuelle: null };
+  el._ansicht = v; el.dataset.i = i;
+  el.style.width = breite + 'px';
+  if (e.art === 'einlage') {
+    const ein = einlagen().find((x) => x.id === e.id);
+    el.className = 'lseite einlage-seite';
+    el.style.height = breite * VERHAELTNIS + 'px';
+    el.innerHTML = `<div class="einlage-band">Von mir eingelegt – nicht Teil der Akte, wird nicht mitgezählt</div><div class="einlage-text" contenteditable="true" spellcheck="true"></div>`;
+    const t = el.querySelector('.einlage-text');
+    t.style.fontSize = Math.max(11, breite / 46) + 'px';
+    t.innerHTML = ein?.html ?? '';
+    t.addEventListener('input', () => { if (!ein) return; ein.html = t.innerHTML; ein.titel = textAusHtml(t.innerHTML).split('\n')[0].slice(0, 60) || 'Einlegeblatt'; speichern(); });
+    t.addEventListener('click', (x) => x.stopPropagation());
+    v.fertig = true;
+    return v;
+  }
+  el.className = 'lseite';
+  el.style.height = breite * (verhaeltnisse.get(e.datei + '|' + e.seite) ?? 1.414) + 'px';
+  v.canvas = document.createElement('canvas'); el.append(v.canvas);
+  v.ebene = document.createElement('div'); v.ebene.className = 'ebene'; el.append(v.ebene);
+  const kopf = document.createElement('div'); kopf.className = 'seitenkopf'; el.append(kopf); v.kopf = kopf;
+  zeichneKopf(v);
+  bindeEbene(v);
+  return v;
+}
+function zeichneKopf(v) {
+  if (!v.kopf) return;
+  const bl = blattLabels(v.e.datei);
+  let h = '';
+  if (v.e.exzerpt) h += `<div class="stempel">${esc(stempelText(v.e.datei, v.e.seite))}</div>`;
+  if (bl) h += `<div class="blattstempel" title="Blattzahl (Paginierung)">Bl. ${esc(bl[v.e.seite - 1] ?? '')}</div>`;
+  if (!einzelModus()) {
+    const lz = (dz(v.e.datei).lesezeichen ?? []).find((l) => l.seite === v.e.seite);
+    if (lz) h += `<div class="lz-fahne" style="background:${lz.farbe}">S. ${v.e.seite}</div>`;
+  }
+  v.kopf.innerHTML = h;
+}
+async function zeichneAnsicht(v) {
+  if (v.fertig || v.laeuft || v.e.art !== 'pdf') return;
+  v.laeuft = true;
+  try {
+    const seite = await (await ladePdf(v.e.datei)).getPage(v.e.seite);
+    const v1 = seite.getViewport({ scale: 1 });
+    verhaeltnisse.set(v.e.datei + '|' + v.e.seite, v1.height / v1.width);
+    v.scale = v.breite / v1.width;
+    const h = v1.height * v.scale; v.el.style.height = h + 'px';
+    const vp = seite.getViewport({ scale: v.scale * devicePixelRatio });
+    const puffer = document.createElement('canvas'); puffer.width = Math.round(vp.width); puffer.height = Math.round(vp.height);
+    await seite.render({ canvasContext: puffer.getContext('2d'), viewport: vp }).promise;
+    v.canvas.width = puffer.width; v.canvas.height = puffer.height; v.canvas.getContext('2d').drawImage(puffer, 0, 0);
+    v.canvas.style.width = v.breite + 'px'; v.canvas.style.height = h + 'px';
+    v.pdfSeite = seite; v.fertig = true; v.lupeQuelle = null;
+    zeichneEbene(v);
+  } catch (e) { console.warn(e); }
+  v.laeuft = false;
+}
+function leereAnsicht(v) {
+  if (!v.fertig || v.e.art !== 'pdf') return;
+  v.canvas.width = 0; v.canvas.height = 0; v.fertig = false; v.lupeQuelle = null;
+}
+function aktualisiereAnsichten(datei, seite) {
+  for (const v of L.ansichten) if (v.e.art === 'pdf' && v.e.datei === datei && (seite == null || v.e.seite === seite)) { zeichneEbene(v); zeichneKopf(v); }
+}
+
+// ---------- Markierungen, Haftnotizen, Treffer der Textsuche ----------
 const prozent = (v) => (v * 100).toFixed(3) + '%';
-function zeichneEbene() {
-  const ebene = $('ebene'); ebene.innerHTML = '';
-  const s = dz(leserDok.datei);
-  for (const m of (s.markierungen ?? []).filter((m) => m.seite === leserSeite)) {
+function zeichneEbene(v) {
+  const ebene = v.ebene; if (!ebene) return;
+  ebene.innerHTML = '';
+  const s = dz(v.e.datei), seite = v.e.seite;
+  for (const m of (s.markierungen ?? []).filter((m) => m.seite === seite)) {
     const el = document.createElement('div'); el.className = 'markierung';
     Object.assign(el.style, { left: prozent(m.x), top: prozent(m.y), width: prozent(m.w), height: prozent(m.h), background: m.farbe });
     el.title = 'Markierung – anklicken zum Entfernen';
     el.onclick = (e) => { if (modus) return; e.stopPropagation(); zeigePop(el, null, () => {
-      s.markierungen = s.markierungen.filter((x) => x !== m); speichern(); zeichneEbene(); lupeQuelle = null;
+      s.markierungen = s.markierungen.filter((x) => x !== m); speichern(); zeichneEbene(v); v.lupeQuelle = null;
     }); };
     ebene.append(el);
   }
-  for (const n of (s.notizen ?? []).filter((n) => n.seite === leserSeite)) {
+  for (const t of L.treffer.filter((t) => t.i === v.i)) {
+    for (const r of t.rects) {
+      const el = document.createElement('div'); el.className = 'treffer' + (L.treffer[L.trefferPos] === t ? ' aktuell' : '');
+      Object.assign(el.style, { left: prozent(r.x), top: prozent(r.y), width: prozent(r.w), height: prozent(r.h) });
+      ebene.append(el);
+    }
+  }
+  for (const n of (s.notizen ?? []).filter((n) => n.seite === seite)) {
     const el = document.createElement('div'); el.className = 'notiz'; el.textContent = '✎';
     el.style.left = prozent(n.x); el.style.top = prozent(n.y);
     el.title = n.text || 'Haftnotiz';
-    el.onclick = (e) => { e.stopPropagation(); oeffneNotiz(n, el); };
+    el.onclick = (e) => { e.stopPropagation(); oeffneNotiz(n, el, v); };
     el.onpointerdown = (e) => e.stopPropagation();
     ebene.append(el);
   }
 }
-function lageAufSeite(e) {
-  const r = $('seite').getBoundingClientRect();
+function lageAufSeite(e, v) {
+  const r = v.el.getBoundingClientRect();
   return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, r };
 }
-// Textmarker: mit gedrückter Maustaste über die Zeile ziehen
-$('ebene').addEventListener('pointerdown', (e) => {
-  if (modus !== 'mark' || e.button !== 0) return;
-  e.preventDefault(); e.stopPropagation();
-  const start = lageAufSeite(e);
-  const vorschau = document.createElement('div'); vorschau.className = 'markierung neu'; vorschau.style.background = markFarbe;
-  $('ebene').append(vorschau);
-  let ende = start;
-  const rechteck = () => {
-    const zeile = 15 / start.r.height; // Mindesthöhe ungefähr eine Textzeile
-    let x = Math.min(start.x, ende.x), w = Math.abs(ende.x - start.x);
-    let y = Math.min(start.y, ende.y), h = Math.abs(ende.y - start.y);
-    if (h < zeile) { y = (start.y + ende.y) / 2 - zeile / 2; h = zeile; }
-    return { x: Math.max(0, x), y: Math.max(0, y), w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) };
-  };
-  const zeig = () => { const q = rechteck(); Object.assign(vorschau.style, { left: prozent(q.x), top: prozent(q.y), width: prozent(q.w), height: prozent(q.h) }); };
-  zeig();
-  $('ebene').setPointerCapture(e.pointerId);
-  const bewegen = (m) => { ende = lageAufSeite(m); zeig(); };
-  const los = () => {
-    $('ebene').removeEventListener('pointermove', bewegen); $('ebene').removeEventListener('pointerup', los);
-    vorschau.remove();
-    const q = rechteck();
-    if (q.w * start.r.width < 6) return; // nur geklickt, nicht gezogen
-    const s = dz(leserDok.datei);
-    (s.markierungen ??= []).push({ seite: leserSeite, ...q, farbe: markFarbe });
-    speichern(); zeichneEbene(); lupeQuelle = null;
-  };
-  $('ebene').addEventListener('pointermove', bewegen); $('ebene').addEventListener('pointerup', los);
-});
-// Notiz: auf die Stelle klicken
-$('ebene').addEventListener('click', (e) => {
-  if (modus !== 'notiz') return;
-  e.stopPropagation();
-  const p = lageAufSeite(e);
-  const n = { seite: leserSeite, x: p.x, y: p.y, text: '' };
-  (dz(leserDok.datei).notizen ??= []).push(n);
-  speichern(); setzeModus(null); zeichneEbene();
-  const el = [...$('ebene').querySelectorAll('.notiz')].pop();
-  oeffneNotiz(n, el);
-});
+function bindeEbene(v) {
+  const ebene = v.ebene;
+  ebene.addEventListener('pointerdown', (e) => { // Textmarker: mit gedrückter Maustaste über die Zeile ziehen
+    if (modus !== 'mark' || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const start = lageAufSeite(e, v);
+    const vs = document.createElement('div'); vs.className = 'markierung neu'; vs.style.background = markFarbe;
+    ebene.append(vs);
+    let ende = start;
+    const rechteck = () => {
+      const zeile = 15 / start.r.height;
+      let x = Math.min(start.x, ende.x), w = Math.abs(ende.x - start.x);
+      let y = Math.min(start.y, ende.y), h = Math.abs(ende.y - start.y);
+      if (h < zeile) { y = (start.y + ende.y) / 2 - zeile / 2; h = zeile; }
+      return { x: Math.max(0, x), y: Math.max(0, y), w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) };
+    };
+    const zeig = () => { const q = rechteck(); Object.assign(vs.style, { left: prozent(q.x), top: prozent(q.y), width: prozent(q.w), height: prozent(q.h) }); };
+    zeig();
+    ebene.setPointerCapture(e.pointerId);
+    const bewegen = (m) => { ende = lageAufSeite(m, v); zeig(); };
+    const los = () => {
+      ebene.removeEventListener('pointermove', bewegen); ebene.removeEventListener('pointerup', los);
+      vs.remove();
+      const q = rechteck();
+      if (q.w * start.r.width < 6) return;
+      (dz(v.e.datei).markierungen ??= []).push({ seite: v.e.seite, ...q, farbe: markFarbe });
+      speichern(); zeichneEbene(v); v.lupeQuelle = null;
+    };
+    ebene.addEventListener('pointermove', bewegen); ebene.addEventListener('pointerup', los);
+  });
+  ebene.addEventListener('click', (e) => { // Haftnotiz: auf die Stelle klicken
+    if (modus !== 'notiz') return;
+    e.stopPropagation();
+    const p = lageAufSeite(e, v);
+    const n = { seite: v.e.seite, x: p.x, y: p.y, text: '' };
+    (dz(v.e.datei).notizen ??= []).push(n);
+    speichern(); setzeModus(null); zeichneEbene(v);
+    oeffneNotiz(n, [...ebene.querySelectorAll('.notiz')].pop(), v);
+  });
+  v.el.addEventListener('pointermove', (e) => zeichneLupe(e, v));
+  v.el.addEventListener('pointerleave', () => { $('lupe').hidden = true; });
+  v.el.addEventListener('wheel', (e) => { // bei eingeschalteter Lupe: Mausrad ändert die Stärke
+    if (modus !== 'lupe') return;
+    e.preventDefault(); e.stopPropagation();
+    const neu = Math.round(Math.min(4, Math.max(1.2, lupeZoom + (e.deltaY < 0 ? 0.2 : -0.2))) * 10) / 10;
+    if (neu === lupeZoom) return;
+    lupeZoom = neu; localStorage.setItem('lupeZoom', String(lupeZoom));
+    for (const a of L.ansichten) a.lupeQuelle = null;
+    if (lupeLetzte) zeichneLupe(lupeLetzte, v);
+  }, { passive: false });
+  v.el.addEventListener('click', (e) => { // Stufe 1: Klick auf die Seite klappt zu
+    if (!einzelModus() || e.target.closest('.lz, .markierung, .notiz')) return;
+    if (popZiel) { schliessePop(); return; }
+    if (modus) return;
+    zuklappen();
+  });
+}
 let popZiel = null;
-function zeigePop(anker, notiz, beimLoeschen) {
+function zeigePop(anker, notiz, beimLoeschen, datei) {
   const pop = $('pop');
   pop.classList.toggle('nur-loeschen', !notiz);
   $('pop-loeschen').textContent = notiz ? 'Haftnotiz löschen' : 'Markierung entfernen';
@@ -402,107 +759,525 @@ function zeigePop(anker, notiz, beimLoeschen) {
   const breite = pop.offsetWidth, hoehe = pop.offsetHeight;
   pop.style.left = Math.min(innerWidth - breite - 10, Math.max(10, r.right + 10)) + 'px';
   pop.style.top = Math.min(innerHeight - hoehe - 10, Math.max(70, r.top - 10)) + 'px';
-  popZiel = { notiz, beimLoeschen };
+  popZiel = { notiz, beimLoeschen, datei };
   if (notiz) { $('pop-text').value = notiz.text; $('pop-text').focus(); }
 }
-function oeffneNotiz(n, el) {
-  zeigePop(el, n, () => {
-    const s = dz(leserDok.datei); s.notizen = (s.notizen ?? []).filter((x) => x !== n); speichern(); zeichneEbene();
-  });
+function oeffneNotiz(n, el, v) {
+  zeigePop(el, n, () => { const s = dz(v.e.datei); s.notizen = (s.notizen ?? []).filter((x) => x !== n); speichern(); zeichneEbene(v); }, v.e.datei);
 }
 function schliessePop() {
   if (!popZiel) return;
-  const { notiz } = popZiel; popZiel = null; $('pop').hidden = true;
-  if (notiz && !notiz.text.trim()) { const s = dz(leserDok.datei); s.notizen = (s.notizen ?? []).filter((x) => x !== notiz); speichern(); }
-  if (leserDok) zeichneEbene();
+  const { notiz, datei } = popZiel; popZiel = null; $('pop').hidden = true;
+  if (notiz && !notiz.text.trim() && datei) { const s = dz(datei); s.notizen = (s.notizen ?? []).filter((x) => x !== notiz); speichern(); }
+  if (datei) aktualisiereAnsichten(datei);
 }
 $('pop-text').addEventListener('input', (e) => { if (popZiel?.notiz) { popZiel.notiz.text = e.target.value; speichern(); } });
 $('pop-fertig').onclick = schliessePop;
 $('pop-loeschen').onclick = () => { const z2 = popZiel; popZiel = null; $('pop').hidden = true; z2?.beimLoeschen(); };
 
 // ---------- Lupe ----------
-async function bereiteLupe() {
+let lupeAuftrag = 0;
+async function bereiteLupe(v) {
   const auftrag = ++lupeAuftrag;
-  const seite = leserPdfSeite; if (!seite) return;
-  const v = seite.getViewport({ scale: leserScale * lupeZoom * devicePixelRatio });
-  const c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);
+  const seite = v.pdfSeite; if (!seite) return;
+  const vp = seite.getViewport({ scale: v.scale * lupeZoom * devicePixelRatio });
+  const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
   const ctx = c.getContext('2d');
-  await seite.render({ canvasContext: ctx, viewport: v }).promise;
+  await seite.render({ canvasContext: ctx, viewport: vp }).promise;
   if (auftrag !== lupeAuftrag) return;
   ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = .55;
-  for (const m of (dz(leserDok.datei).markierungen ?? []).filter((m) => m.seite === leserSeite)) {
+  for (const m of (dz(v.e.datei).markierungen ?? []).filter((m) => m.seite === v.e.seite)) {
     ctx.fillStyle = m.farbe; ctx.fillRect(m.x * c.width, m.y * c.height, m.w * c.width, m.h * c.height);
   }
-  lupeQuelle = c;
+  v.lupeQuelle = c;
 }
-$('seite-rahmen').addEventListener('pointermove', zeichneLupe);
-async function zeichneLupe(e) {
+async function zeichneLupe(e, v) {
   lupeLetzte = e;
   const lupe = $('lupe');
-  if (modus !== 'lupe') { lupe.hidden = true; return; }
-  if (!lupeQuelle) { await bereiteLupe(); if (!lupeQuelle) return; }
-  const p = lageAufSeite(e);
+  if (modus !== 'lupe' || v.e.art !== 'pdf' || !v.fertig) { lupe.hidden = true; return; }
+  if (!v.lupeQuelle) { await bereiteLupe(v); if (!v.lupeQuelle) return; }
+  const p = lageAufSeite(e, v);
   if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) { lupe.hidden = true; return; }
   lupe.hidden = false;
   const W = lupe.clientWidth, H = lupe.clientHeight, d = devicePixelRatio;
   const bild = $('lupe-bild');
   if (bild.width !== W * d) { bild.width = W * d; bild.height = H * d; }
   const ctx = bild.getContext('2d');
+  const q = v.lupeQuelle;
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, bild.width, bild.height);
-  ctx.drawImage(lupeQuelle, p.x * lupeQuelle.width - bild.width / 2, p.y * lupeQuelle.height - bild.height / 2, bild.width, bild.height, 0, 0, bild.width, bild.height);
+  ctx.drawImage(q, p.x * q.width - bild.width / 2, p.y * q.height - bild.height / 2, bild.width, bild.height, 0, 0, bild.width, bild.height);
   lupe.style.left = e.clientX - W / 2 + 'px'; lupe.style.top = e.clientY - H / 2 + 'px';
   $('lupe-stufe').textContent = lupeZoom.toFixed(1).replace('.', ',') + '-fach · Mausrad: stärker/schwächer';
 }
-// Mausrad über der Seite bei eingeschalteter Lupe: Vergrößerung ändern statt blättern
-$('seite-rahmen').addEventListener('wheel', (e) => {
-  if (modus !== 'lupe') return;
-  e.preventDefault(); e.stopPropagation();
-  const neu = Math.round(Math.min(4, Math.max(1.2, lupeZoom + (e.deltaY < 0 ? 0.2 : -0.2))) * 10) / 10;
-  if (neu === lupeZoom) return;
-  lupeZoom = neu; localStorage.setItem('lupeZoom', String(lupeZoom));
-  lupeQuelle = null; if (lupeLetzte) zeichneLupe(lupeLetzte);
-}, { passive: false });
-$('seite-rahmen').addEventListener('pointerleave', () => { $('lupe').hidden = true; });
-
 function setzeModus(m) {
   modus = modus === m ? null : m;
-  for (const [id, name] of [['m-lupe', 'lupe'], ['m-mark', 'mark'], ['m-notiz', 'notiz']]) $(id).classList.toggle('an', modus === name);
-  $('mark-farben').hidden = modus !== 'mark';
-  const r = $('seite-rahmen');
-  r.classList.remove('modus-lupe', 'modus-mark', 'modus-notiz');
-  if (modus) r.classList.add('modus-' + modus);
-  r.title = modus ? '' : 'Anklicken zum Zuklappen';
-  if (modus !== 'lupe') $('lupe').hidden = true; else if (!lupeQuelle) bereiteLupe();
+  const leser = $('leser');
+  leser.classList.remove('modus-lupe', 'modus-mark', 'modus-notiz');
+  if (modus) leser.classList.add('modus-' + modus);
+  if (modus !== 'lupe') $('lupe').hidden = true;
+  aktualisiereKiste();
 }
-function zeichneLeserLesezeichen() {
-  const s = dz(leserDok.datei);
-  const alt = $('lz-gross'); const neu = lesezeichenReihe(leserDok, s, parseFloat($('seite').style.height) || 800, true); neu.id = 'lz-gross';
-  alt.replaceWith(neu);
-  const hier = (s.lesezeichen ?? []).find((l) => l.seite === leserSeite);
-  $('lz-weg').hidden = !hier;
+
+// ---------- Stand anzeigen (Fuß, Kiste, Lesezeichen) ----------
+function aktualisiereStand() {
+  const e = eintrag(); if (!e) return;
+  const pdfSeiten = L.folge.filter((x) => x.art === 'pdf');
+  if (L.quelle.art === 'exzerpt') {
+    $('fuss-seite').innerHTML = `Auszug <input id="seitennr" type="number" min="1" value="${L.i + 1}"> von ${L.folge.length}`;
+  } else if (e.art === 'einlage') {
+    $('fuss-seite').innerHTML = 'Eingelegtes Blatt – wird nicht mitgezählt';
+  } else {
+    $('fuss-seite').innerHTML = `Seite <input id="seitennr" type="number" min="1" value="${e.seite}"> von ${pdfSeiten.length}`;
+  }
+  const si = $('seitennr');
+  if (si) si.onchange = (x) => { const n = parseInt(x.target.value, 10) || 1; if (L.quelle.art === 'exzerpt') geheZuIndex(n - 1); else geheZuSeite(n); };
+  const bl = e.art === 'pdf' ? blattLabels(e.datei) : null;
+  $('fuss-blatt').textContent = bl ? `· Blatt ${bl[e.seite - 1]}` : '';
+  if (L.quelle.art === 'exzerpt' && e.art === 'pdf') $('fuss-blatt').textContent = '· ' + stempelText(e.datei, e.seite);
+  if (einzelModus() && leserDok) {
+    const alt = $('lz-gross');
+    if (alt) { const neu = lesezeichenReihe(leserDok, dz(leserDok.datei), parseFloat(L.ansichten[0]?.el.style.height) || 800, true); neu.id = 'lz-gross'; alt.replaceWith(neu); }
+  }
+  aktualisiereKiste();
 }
-function setzeLesezeichen(farbe) {
-  const s = dz(leserDok.datei);
-  s.lesezeichen = (s.lesezeichen ?? []).filter((l) => l.seite !== leserSeite);
-  s.lesezeichen.push({ seite: leserSeite, farbe });
-  speichern(); zeichneLeserLesezeichen();
+function geheZuIndex(i, anteilY = 0) {
+  if (i < 0 || i >= L.folge.length) return;
+  L.i = i; schliessePop();
+  if (einzelModus()) zeigeEinzel(); else { springeInRolle(i, anteilY); aktualisiereStand(); }
 }
-function entferneLesezeichen() {
-  const s = dz(leserDok.datei);
-  s.lesezeichen = (s.lesezeichen ?? []).filter((l) => l.seite !== leserSeite);
-  speichern(); zeichneLeserLesezeichen();
+function geheZuSeite(seite, anteilY = 0) {
+  const i = L.folge.findIndex((e) => e.art === 'pdf' && e.seite === seite);
+  if (i >= 0) geheZuIndex(i, anteilY);
+}
+function setzeStufe(n) {
+  if (geteilt()) { ansicht = 'lesen'; speichereAnsicht(); }
+  L.stufe = n; schliesseKistePop(); if (modus === 'lupe') setzeModus(null);
+  ordneFlaechen();
 }
 function zuklappen() {
-  if (!leserDok) return;
-  schliessePop(); if (modus) setzeModus(null);
-  dz(leserDok.datei).seite = leserSeite; // zuletzt gelesene Seite bleibt oben
-  leserDok = null; $('leser').hidden = true;
-  speichern(); zeichneTisch();
+  if (!offen()) return;
+  schliessePop(); schliesseKistePop(); if (modus) setzeModus(null);
+  if (leserDok && aktuelleSeite()) dz(leserDok.datei).seite = aktuelleSeite(); // zuletzt gelesene Seite bleibt oben
+  leserDok = null; L.quelle = null; $('leser').hidden = true;
+  speichern(); ordneFlaechen(); zeichneReiter(); zeichneTisch();
 }
 async function aendereZuordnung(ziel) {
   const d = leserDok;
-  leserDok = null; $('leser').hidden = true;
+  leserDok = null; $('leser').hidden = true; ordneFlaechen();
   await verlegeBlatt(d.datei, ziel);
+}
+
+// ---------- Lesezeichen ----------
+function setzeLesezeichen(farbe) {
+  const e = eintrag(); if (e?.art !== 'pdf') return;
+  const s = dz(e.datei);
+  s.lesezeichen = (s.lesezeichen ?? []).filter((l) => l.seite !== e.seite);
+  s.lesezeichen.push({ seite: e.seite, farbe });
+  speichern(); aktualisiereAnsichten(e.datei, e.seite); aktualisiereStand();
+}
+function entferneLesezeichen() {
+  const e = eintrag(); if (e?.art !== 'pdf') return;
+  const s = dz(e.datei);
+  s.lesezeichen = (s.lesezeichen ?? []).filter((l) => l.seite !== e.seite);
+  speichern(); aktualisiereAnsichten(e.datei, e.seite); aktualisiereStand();
+}
+
+// ---------- Exzerpt ----------
+function legeInsExzerpt(datei, seiten) {
+  let neu = 0;
+  for (const seite of seiten) {
+    if (exzerpt().some((x) => x.datei === datei && x.seite === seite)) continue;
+    exzerpt().push({ id: neueId(), datei, seite, zeit: new Date().toISOString() }); neu++;
+  }
+  speichern(); zeichneReiter();
+  const t = dokument(datei)?.titel ?? '';
+  zeigeMeldung(neu ? (seiten.length === 1 ? `Seite ${seiten[0]} aus „${t}“ liegt jetzt im Exzerpt.` : `${neu} Seiten aus „${t}“ liegen jetzt im Exzerpt.`) : 'Diese Seite liegt schon im Exzerpt.');
+  aktualisiereKiste();
+}
+function nimmAusExzerpt(id) {
+  z().exzerpt = exzerpt().filter((x) => x.id !== id);
+  speichern(); zeichneReiter();
+  if (offen() && L.quelle?.art === 'exzerpt') { L.folge = folgeFuer(L.quelle); if (!L.folge.length) { zuklappen(); return; } L.i = Math.min(L.i, L.folge.length - 1); zeigeLeser(); }
+  else zeichneTisch();
+}
+
+// ---------- Einlegeblätter (eigene Blätter, z. B. aus einer Notiz) ----------
+function neuesEinlegeblatt(html, wohin) {
+  const e = { id: neueId(), titel: textAusHtml(html).split('\n')[0].slice(0, 60) || 'Einlegeblatt', html: html || '<p><br></p>', erstellt: new Date().toISOString() };
+  if (wohin) e.in = wohin;
+  einlagen().push(e); speichern();
+  return e;
+}
+function legeEinHier(e) {
+  const cur = eintrag(); if (!cur || L.quelle?.art !== 'dok') return;
+  let nach;
+  if (cur.art === 'pdf') nach = cur.seite;
+  else { const alt = einlagen().find((x) => x.id === cur.id); nach = alt?.in?.nach ?? 0; }
+  e.in = { datei: L.quelle.datei, nach }; delete e.x; delete e.y; delete e.teppich;
+  z().einlagen = [...einlagen().filter((x) => x !== e), e]; // ans Ende der Einlagen hinter dieser Seite
+  speichern();
+  L.folge = folgeFuer(L.quelle);
+  L.i = Math.max(0, L.folge.findIndex((x) => x.art === 'einlage' && x.id === e.id));
+  zeigeLeser();
+  setTimeout(() => L.ansichten.find((v) => v.e.id === e.id)?.el.querySelector('.einlage-text')?.focus(), 400);
+}
+function nimmEinlageHeraus(e, inDenMuell) {
+  delete e.in; delete e.x; delete e.y; if (inDenMuell) e.teppich = true;
+  speichern();
+  if (L.quelle?.art === 'einlage') { zuklappen(); return; }
+  L.folge = folgeFuer(L.quelle); L.i = Math.min(L.i, L.folge.length - 1); zeigeLeser();
+  zeigeMeldung(inDenMuell ? 'Das Blatt liegt jetzt im Müll.' : 'Das Blatt liegt jetzt auf dem Arbeitstisch.');
+}
+
+// ---------- Werkzeugkiste ----------
+let kisteEbene = 'tisch';
+function bestimmeEbene() {
+  if (!offen()) return 'tisch';
+  if (geteilt()) return 'split';
+  return 'e' + L.stufe;
+}
+function kw(id, sym, text, titel, extra = '') {
+  return `<button type="button" class="kw ${extra}" id="${id}" title="${esc(titel)}">${ikon(sym)}<span>${text}</span></button>`;
+}
+function baueKiste() {
+  const kiste = $('kiste'), inhalt = $('kiste-inhalt');
+  kisteEbene = bestimmeEbene();
+  const e = kisteEbene;
+  kiste.className = 'kiste ebene-' + e + (e === 'e2' || e === 'e3' || e === 'split' ? ' kompakt' : '');
+  kiste.hidden = !akte || (e === 'tisch' && !$('mitschrift').hidden) || (e === 'split' && lesAnteil() <= 0);
+  if (e === 'tisch') $('kiste-fuss').hidden = true;
+  let h = '';
+  if (e === 'tisch') {
+    h += `<div class="kw-reihe">${kw('kleiner', 'minus', 'Kleiner', 'Blätter kleiner')}${kw('groesser', 'plus', 'Größer', 'Blätter größer')}</div>`;
+    h += kw('ordnen', 'ordnen', 'Ordnen', 'Blätter wieder ordentlich nebeneinander legen');
+    if (aktiverTisch === 'haupt') h += kw('k-einlage-neu', 'einlage', 'Neues Einlegeblatt', 'Ein leeres eigenes Blatt auf den Tisch legen (großer Notizzettel). Auf ein Dokument ziehen = dort einlegen.');
+    if (aktiverTisch === EXZERPT) h += kw('k-buch', 'buch', 'Exzerpt als Buch', 'Alle Exzerpt-Seiten mit Stempel zu einer PDF zusammenfügen');
+    else if (aktiverTisch !== TEPPICH) h += kw('k-buch', 'buch', 'Akte als Buch', 'Die ganze Akte wieder zu einer PDF zusammenfügen – mit allen Markierungen, Haftnotizen, Lesezeichen, Einlegeblättern und Blattzahlen');
+    h += kw('mitnehmen', 'koffer', 'Mitnehmen', 'Diese Akte fest auf alle Rechner holen (z. B. Laptop für den Gerichtstermin)', 'mitnehmen');
+    h += kw('farbe', 'farbe', 'Tischfarbe', 'Farbe des Tisches wählen');
+  } else {
+    const ex = L.quelle?.art === 'exzerpt', dok = L.quelle?.art === 'dok';
+    h += kw('m-lupe', 'lupe', 'Lupe', 'Lupe an/aus – mit der Maus über den Text fahren; Mausrad: stärker/schwächer', 'modus');
+    h += kw('m-mark', 'mark', 'Markieren', 'Textmarker an/aus – mit gedrückter Maustaste über die Zeile ziehen', 'modus');
+    h += `<span id="mark-farben" class="kw-farben" hidden></span>`;
+    h += kw('m-notiz', 'notiz', 'Haftnotiz', 'Haftnotiz anbringen – danach auf die Stelle klicken', 'modus');
+    h += `<div class="kw kw-lz" title="Farbe anklicken: Lesezeichen auf diese Seite">${ikon('lz')}<span>Lesezeichen</span><span id="lz-farben" class="kw-farben"></span><button type="button" id="lz-weg" class="kw-klein" hidden>entfernen</button></div>`;
+    if (e !== 'e1') h += kw('k-gehe', 'gehe', 'Gehe zu …', 'Springen zu Seite, Blatt, Haftnotiz, Lesezeichen oder Text');
+    if (ex) h += kw('k-exz-raus', 'exzerpt', 'Aus dem Exzerpt', 'Diese Seite aus dem Exzerpt nehmen (das Dokument bleibt unverändert)');
+    else if (dok) h += `<div class="kw-reihe eng">${kw('k-exzerpt', 'exzerpt', 'Ins Exzerpt', 'Diese Seite ins Exzerpt legen (mit Stempel: Dokument und Seite)')}<button type="button" class="kw kw-mehr" id="k-exzerpt-mehr" title="Mehrere Seiten ins Exzerpt">${ikon('mehr')}</button></div>`;
+    if (dok) h += kw('k-einlage', 'einlage', 'Einlegeblatt', 'Ein eigenes Blatt hinter diese Seite einlegen (wird nicht mitgezählt)');
+    if (dok) h += kw('k-blatt', 'blatt', 'Blattzahlen', 'Paginierung: Blattzahlen anzeigen und von Hand berichtigen (z. B. Ermittlungsakte)');
+    if (e === 'e1') h += kw('k-vollbild', 'vollbild', 'Vollbild', 'Größer lesen: halber Bildschirm, alle Seiten zum Durchscrollen');
+    if (e === 'e2') h += kw('k-vollbild', 'vollbild', 'Vollbild', 'Ganz groß: volle Breite');
+    if (e === 'e3') h += kw('k-verkleinern', 'kleiner', 'Verkleinern', 'Eine Stufe zurück (halber Bildschirm)');
+    if (e === 'e2' || e === 'e3') h += kw('k-minimieren', 'minimieren', 'Minimieren', 'Zurück zur ersten Stufe (aufgeschlagen, eine Seite)');
+    if (e === 'split') h += kw('k-nur-lesen', 'vollbild', 'Nur lesen', 'Schreibblock in den Hintergrund – nur das Dokument');
+    if (dok) h += kw('k-muell', 'muell', 'In den Müll', 'Dokument in den Müll legen – nichts wird gelöscht');
+    h += kw('zuklappen', 'zu', 'Zuklappen', 'Dokument zuklappen – zurück auf den Tisch', 'haupt');
+  }
+  inhalt.innerHTML = h;
+  bindeKiste();
+  aktualisiereKiste();
+  setzeKisteLage();
+}
+function bindeKiste() {
+  const an = (id, f) => { const b = $(id); if (b) b.onclick = f; };
+  // Tisch
+  an('kleiner', () => { z().groesse = Math.max(0.5, +(groesse() - 0.2).toFixed(1)); speichern(); zeichneTisch(); });
+  an('groesser', () => { z().groesse = Math.min(2.4, +(groesse() + 0.2).toFixed(1)); speichern(); zeichneTisch(); });
+  an('ordnen', () => { legeAus(kartenAufTisch(), false); speichern(); zeichneTisch(); });
+  an('farbe', () => { $('mitnehmen-info').hidden = true; const w = $('farbwahl'); w.hidden = !w.hidden; if (!w.hidden) zeichneFarbwahl(); });
+  an('mitnehmen', () => { $('farbwahl').hidden = true; if (!$('mitnehmen-info').hidden) { $('mitnehmen-info').hidden = true; return; } zeigeMitnehmenInfo(); });
+  an('k-einlage-neu', () => { const e = neuesEinlegeblatt(''); oeffneQuelle({ art: 'einlage', id: e.id }); setTimeout(() => document.querySelector('.einlage-text')?.focus(), 400); });
+  an('k-buch', () => gibBuchAus(aktiverTisch === EXZERPT ? 'exzerpt' : 'akte'));
+  if (kisteEbene === 'tisch') zeigeMitnehmenKnopf();
+  // Leser
+  an('m-lupe', () => setzeModus('lupe'));
+  an('m-mark', () => setzeModus('mark'));
+  an('m-notiz', () => setzeModus('notiz'));
+  const mf = $('mark-farben');
+  if (mf) for (const f of MARKFARBEN) {
+    const b = document.createElement('button'); b.type = 'button'; b.style.background = f; b.title = 'Farbe des Textmarkers';
+    if (f === markFarbe) b.classList.add('an');
+    b.onclick = () => { markFarbe = f; for (const x of mf.children) x.classList.toggle('an', x === b); };
+    mf.append(b);
+  }
+  const lf = $('lz-farben');
+  if (lf) for (const f of FARBEN) {
+    const b = document.createElement('button'); b.type = 'button'; b.style.background = f; b.title = 'Lesezeichen auf diese Seite setzen';
+    b.onclick = () => setzeLesezeichen(f); lf.append(b);
+  }
+  an('lz-weg', entferneLesezeichen);
+  an('k-gehe', () => zeigeGeheZu());
+  an('k-exzerpt', () => { const e = eintrag(); if (e?.art === 'pdf') legeInsExzerpt(e.datei, [e.seite]); });
+  an('k-exzerpt-mehr', () => zeigeExzerptMehr());
+  an('k-exz-raus', () => { const e = eintrag(); if (e?.exzerpt) nimmAusExzerpt(e.exzerpt); });
+  an('k-einlage', () => zeigeEinlageWahl());
+  an('k-blatt', () => zeigeBlattzahlen());
+  an('k-vollbild', () => setzeStufe(L.stufe === 1 ? 2 : 3));
+  an('k-verkleinern', () => setzeStufe(2));
+  an('k-minimieren', () => setzeStufe(1));
+  an('k-nur-lesen', () => waehleAnsicht('lesen'));
+  an('k-muell', () => { const d = leserDok; if (!d) return; leserDok = null; $('leser').hidden = true; ordneFlaechen(); verlegeBlatt(d.datei, TEPPICH); zeigeMeldung(`„${d.titel}“ liegt jetzt im Müll – zurückholen mit ↩.`); });
+  an('zuklappen', zuklappen);
+}
+function aktualisiereKiste() {
+  for (const [id, name] of [['m-lupe', 'lupe'], ['m-mark', 'mark'], ['m-notiz', 'notiz']]) $(id)?.classList.toggle('an', modus === name);
+  if ($('mark-farben')) $('mark-farben').hidden = modus !== 'mark';
+  const e = eintrag();
+  const pdf = offen() && e?.art === 'pdf';
+  for (const id of ['m-lupe', 'm-mark', 'm-notiz', 'k-exzerpt', 'k-exzerpt-mehr', 'k-blatt']) if ($(id)) $(id).disabled = offen() && !pdf;
+  if ($('lz-farben')) $('lz-farben').parentElement.classList.toggle('aus', !pdf);
+  if ($('lz-weg')) $('lz-weg').hidden = !(pdf && (dz(e.datei).lesezeichen ?? []).some((l) => l.seite === e.seite));
+  if ($('k-exzerpt') && pdf) {
+    const drin = exzerpt().some((x) => x.datei === e.datei && x.seite === e.seite);
+    $('k-exzerpt').classList.toggle('erledigt', drin);
+    $('k-exzerpt').querySelector('span').textContent = drin ? 'Im Exzerpt ✓' : 'Ins Exzerpt';
+  }
+}
+/** Kiste an ihren Platz: Tisch rechts oben, Stufe 1 neben der Seite, Stufe 2 über dem Schreibblock, Stufe 3 frei verschiebbar */
+function setzeKisteLage() {
+  const k = $('kiste'); if (k.hidden) return;
+  k.style.left = k.style.top = k.style.right = k.style.bottom = '';
+  const gemerkt = JSON.parse(localStorage.getItem('kisteLage-' + kisteEbene) || 'null');
+  const setze = (x, y) => { // immer ganz im Fenster
+    const w = k.offsetWidth, h = k.offsetHeight;
+    k.style.left = Math.max(4, Math.min(innerWidth - w - 4, x)) + 'px'; k.style.top = Math.max(62, Math.min(innerHeight - h - 4, y)) + 'px';
+  };
+  if (gemerkt && (kisteEbene === 'tisch' || kisteEbene === 'e3' || kisteEbene === 'split')) { setze(gemerkt.x, gemerkt.y); return; }
+  if (kisteEbene === 'tisch') { setze(innerWidth - k.offsetWidth - 18, 72); return; }
+  if (kisteEbene === 'e1') {
+    const vor = $('vor').getBoundingClientRect(), seite = $('einzel').getBoundingClientRect();
+    setze(vor.right + 18, seite.top + 4); return;
+  }
+  if (kisteEbene === 'e2') {
+    const block = $('block').hidden ? null : $('block').getBoundingClientRect();
+    const x = innerWidth * 0.75 + (innerWidth * 0.25 - k.offsetWidth) / 2;
+    setze(x, block ? block.top - k.offsetHeight - 24 : 72); return;
+  }
+  if (kisteEbene === 'split') { const r = lesAnteil() * innerWidth; setze(r - k.offsetWidth - 26, 112); return; }
+  setze(innerWidth - k.offsetWidth - 34, 76);
+}
+// Kiste am Griff verschieben (auf dem Tisch, ganz groß und nebeneinander; Lage wird je Ebene gemerkt)
+for (const griff of [$('kiste-griff'), $('kiste-titel')]) griff.addEventListener('pointerdown', (e) => {
+  if (!['tisch', 'e3', 'split'].includes(kisteEbene)) return;
+  e.preventDefault();
+  const k = $('kiste'), r = k.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  griff.setPointerCapture(e.pointerId);
+  const bew = (m) => { k.style.left = Math.max(4, Math.min(innerWidth - r.width - 4, m.clientX - dx)) + 'px'; k.style.top = Math.max(62, Math.min(innerHeight - 40, m.clientY - dy)) + 'px'; };
+  const los = () => {
+    griff.removeEventListener('pointermove', bew); griff.removeEventListener('pointerup', los);
+    localStorage.setItem('kisteLage-' + kisteEbene, JSON.stringify({ x: parseFloat(k.style.left), y: parseFloat(k.style.top) }));
+  };
+  griff.addEventListener('pointermove', bew); griff.addEventListener('pointerup', los);
+});
+
+// --- Zettel an der Kiste (Gehe zu, Blattzahlen, Einlegeblatt, mehrere Seiten ins Exzerpt) ---
+function zeigeKistePop(html) {
+  const p = $('kiste-pop'); p.innerHTML = `<button type="button" class="kp-zu" title="Schließen">✕</button>` + html; p.hidden = false;
+  p.querySelector('.kp-zu').onclick = schliesseKistePop;
+  const k = $('kiste').getBoundingClientRect();
+  const w = p.offsetWidth, h = p.offsetHeight;
+  let x = k.left - w - 12; if (x < 8) x = Math.min(innerWidth - w - 8, k.right + 12);
+  p.style.left = x + 'px'; p.style.top = Math.max(62, Math.min(innerHeight - h - 8, k.top)) + 'px';
+  return p;
+}
+function schliesseKistePop() { $('kiste-pop').hidden = true; }
+
+function zeigeExzerptMehr() {
+  const e = eintrag(); if (e?.art !== 'pdf' || !leserDok) return;
+  const n = leserDok.seiten;
+  const p = zeigeKistePop(`<div class="kp-kopf">Mehrere Seiten ins Exzerpt</div>
+    <div class="kp-zeile">Seite <input id="ex-von" type="number" min="1" max="${n}" value="${e.seite}"> bis <input id="ex-bis" type="number" min="1" max="${n}" value="${Math.min(n, e.seite + 1)}"></div>
+    <button type="button" class="kp-haupt" id="ex-los">Ins Exzerpt legen</button>`);
+  p.querySelector('#ex-los').onclick = () => {
+    let a = parseInt($('ex-von').value, 10) || 1, b = parseInt($('ex-bis').value, 10) || a; if (b < a) [a, b] = [b, a];
+    a = Math.max(1, a); b = Math.min(n, b);
+    legeInsExzerpt(leserDok.datei, Array.from({ length: b - a + 1 }, (_, i) => a + i)); schliesseKistePop();
+  };
+}
+function zeigeEinlageWahl() {
+  const cur = eintrag(); if (!cur) return;
+  const lose = einlagen().filter((e) => !e.in && !e.teppich);
+  let h = `<div class="kp-kopf">Einlegeblatt</div>`;
+  if (cur.art === 'einlage') {
+    h += `<div class="kp-text">Dieses Blatt haben Sie eingelegt.</div>
+      <button type="button" class="kp-wahl" id="ein-raus">Herausnehmen – auf den Arbeitstisch legen</button>
+      <button type="button" class="kp-wahl" id="ein-muell">In den Müll</button>`;
+  }
+  h += `<button type="button" class="kp-wahl kp-haupt" id="ein-neu">Neues leeres Blatt ${cur.art === 'pdf' ? 'hinter Seite ' + cur.seite : 'hier'} einlegen</button>`;
+  if (lose.length) h += `<div class="kp-unterkopf">Blatt vom Arbeitstisch hier einlegen:</div>` + lose.map((e) => `<button type="button" class="kp-wahl" data-ein="${e.id}">📄 ${esc(e.titel || 'Einlegeblatt')}</button>`).join('');
+  const p = zeigeKistePop(h);
+  p.querySelector('#ein-neu').onclick = () => { schliesseKistePop(); legeEinHier(neuesEinlegeblatt('')); };
+  p.querySelectorAll('[data-ein]').forEach((b) => (b.onclick = () => { schliesseKistePop(); legeEinHier(einlagen().find((e) => e.id === b.dataset.ein)); }));
+  const eigen = cur.art === 'einlage' ? einlagen().find((e) => e.id === cur.id) : null;
+  if (eigen) { p.querySelector('#ein-raus').onclick = () => { schliesseKistePop(); nimmEinlageHeraus(eigen, false); }; p.querySelector('#ein-muell').onclick = () => { schliesseKistePop(); nimmEinlageHeraus(eigen, true); }; }
+}
+function zeigeBlattzahlen() {
+  const e = eintrag(); if (e?.art !== 'pdf') return;
+  const datei = e.datei, s = dz(datei), b = s.blatt;
+  const bl = blattLabels(datei), m = b?.marken?.[e.seite] ?? {};
+  let h = `<div class="kp-kopf">Blattzahlen (Paginierung)</div>
+    <label class="kp-check"><input type="checkbox" id="bz-an" ${b ? 'checked' : ''}> Blattzahlen für dieses Dokument</label>`;
+  if (b) {
+    h += `<div class="kp-zeile">Erste Seite ist Blatt <input id="bz-ab" type="number" min="1" value="${b.ab ?? 1}"></div>
+      <label class="kp-check"><input type="checkbox" id="bz-rueck" ${b.rueck ? 'checked' : ''}> mit Rückseiten (jede zweite Seite ist Rückseite, z. B. „12R“)</label>
+      <div class="kp-unterkopf">Diese Seite (S. ${e.seite}) ist jetzt Blatt <b>${esc(bl?.[e.seite - 1] ?? '')}</b>. Berichtigen:</div>
+      <div class="kp-zeile">ab hier neu: Blatt <input id="bz-hier" type="number" min="1" value="${m.blatt ?? ''}" placeholder="z. B. 45"> <button type="button" id="bz-hier-ok">übernehmen</button></div>
+      <div class="kp-zeile"><button type="button" id="bz-rs">ist Rückseite</button> <button type="button" id="bz-vs">ist Vorderseite</button>
+      ${m.blatt != null || m.rueck || m.vorder ? '<button type="button" id="bz-weg">Berichtigung entfernen</button>' : ''}</div>
+      <div class="kp-text">„Gehe zu …“ springt auch nach Blattzahl.</div>`;
+  }
+  const p = zeigeKistePop(h);
+  const neu = () => { speichern(); aktualisiereAnsichten(datei); aktualisiereStand(); zeigeBlattzahlen(); };
+  p.querySelector('#bz-an').onchange = (x) => { if (x.target.checked) s.blatt = { ab: 1, rueck: false, marken: {} }; else delete s.blatt; neu(); };
+  if (!b) return;
+  p.querySelector('#bz-ab').onchange = (x) => { b.ab = Math.max(1, parseInt(x.target.value, 10) || 1); neu(); };
+  p.querySelector('#bz-rueck').onchange = (x) => { b.rueck = x.target.checked; neu(); };
+  const marke = (f) => { b.marken ??= {}; const mm = (b.marken[e.seite] ??= {}); f(mm); if (!Object.keys(mm).length) delete b.marken[e.seite]; neu(); };
+  p.querySelector('#bz-hier-ok').onclick = () => { const n = parseInt($('bz-hier').value, 10); marke((mm) => { delete mm.rueck; delete mm.vorder; if (n > 0) mm.blatt = n; else delete mm.blatt; }); };
+  p.querySelector('#bz-rs').onclick = () => marke((mm) => { delete mm.vorder; delete mm.blatt; mm.rueck = true; });
+  p.querySelector('#bz-vs').onclick = () => marke((mm) => { delete mm.rueck; mm.vorder = true; });
+  p.querySelector('#bz-weg')?.addEventListener('click', () => marke((mm) => { delete mm.rueck; delete mm.vorder; delete mm.blatt; }));
+}
+
+// --- Gehe zu: Seite, Blatt, Haftnotiz, Lesezeichen, Text ---
+let geheReiter = 'seite';
+function zeigeGeheZu(reiter = geheReiter) {
+  geheReiter = reiter;
+  const pdfe = L.folge.map((e, i) => ({ e, i })).filter((x) => x.e.art === 'pdf');
+  const hatBlatt = pdfe.some((x) => blattLabels(x.e.datei));
+  if (reiter === 'blatt' && !hatBlatt) reiter = geheReiter = 'seite';
+  const tabs = [['seite', 'Seite'], ...(hatBlatt ? [['blatt', 'Blatt']] : []), ['notiz', 'Haftnotiz'], ['lz', 'Lesezeichen'], ['text', 'Text']];
+  let h = `<div class="kp-kopf">Gehe zu …</div><div class="kp-tabs">${tabs.map(([k, t]) => `<button type="button" data-t="${k}" class="${k === reiter ? 'an' : ''}">${t}</button>`).join('')}</div>`;
+  const ex = L.quelle.art === 'exzerpt';
+  if (reiter === 'seite') h += `<div class="kp-zeile">${ex ? 'Auszug' : 'Seite'} <input id="gz-wert" type="number" min="1" max="${ex ? L.folge.length : pdfe.length}" value="${ex ? L.i + 1 : aktuelleSeite() ?? 1}"> von ${ex ? L.folge.length : pdfe.length} <button type="button" class="kp-haupt" id="gz-los">Springen</button></div>`;
+  if (reiter === 'blatt') h += `<div class="kp-zeile">Blatt <input id="gz-wert" type="text" placeholder="z. B. 123 oder 12R" size="8"> <button type="button" class="kp-haupt" id="gz-los">Springen</button></div><div class="kp-text" id="gz-info"></div>`;
+  if (reiter === 'notiz' || reiter === 'lz') {
+    const liste = [];
+    for (const { e, i } of pdfe) {
+      const s = dz(e.datei);
+      if (reiter === 'notiz') for (const n of (s.notizen ?? []).filter((n) => n.seite === e.seite)) liste.push({ i, y: n.y, html: `<b>S. ${e.seite}</b> – ${esc((n.text || '(leer)').slice(0, 70))}` });
+      else for (const l of (s.lesezeichen ?? []).filter((l) => l.seite === e.seite)) liste.push({ i, y: 0, html: `<span class="punkt" style="background:${l.farbe}"></span><b>S. ${e.seite}</b>${ex ? ' – ' + esc(dokument(e.datei)?.titel ?? '') : ''}` });
+    }
+    h += liste.length ? `<div class="kp-liste">${liste.map((x, k) => `<button type="button" class="kp-wahl" data-k="${k}">${x.html}</button>`).join('')}</div>`
+      : `<div class="kp-text">${reiter === 'notiz' ? 'Noch keine Haftnotizen in diesem Dokument.' : 'Noch keine Lesezeichen in diesem Dokument.'}</div>`;
+    const p = zeigeKistePop(h); bindeTabs(p);
+    p.querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => { const x = liste[b.dataset.k]; geheZuIndex(x.i, x.y); }));
+    return;
+  }
+  if (reiter === 'text') h += `<div class="kp-zeile"><input id="gz-text" type="search" placeholder="Wort oder Wörter" value="${esc(L.suchwort)}" style="flex:1"></div>
+    <div class="kp-zeile"><span id="gz-zahl" class="kp-text"></span><button type="button" id="gz-vorher" title="Voriger Treffer">‹</button><button type="button" id="gz-nachher" title="Nächster Treffer">›</button></div>
+    <div class="kp-text">Enter: nächster Treffer</div>`;
+  const p = zeigeKistePop(h); bindeTabs(p);
+  const wert = p.querySelector('#gz-wert');
+  if (wert) { wert.focus(); wert.select?.(); }
+  const los = p.querySelector('#gz-los');
+  if (los && reiter === 'seite') { const go = () => { const n = parseInt(wert.value, 10) || 1; if (ex) geheZuIndex(n - 1); else geheZuSeite(n); }; los.onclick = go; wert.onkeydown = (x) => { if (x.key === 'Enter') go(); }; }
+  if (los && reiter === 'blatt') {
+    const go = () => {
+      const w = wert.value.trim().replace(/\s+/g, '').toUpperCase().replace(/^BL\.?/, '').replace(/RS?$/, 'R');
+      for (const { e, i } of pdfe) { const bl = blattLabels(e.datei); if (bl && bl[e.seite - 1] === w) { geheZuIndex(i); $('gz-info').textContent = ''; return; } }
+      $('gz-info').textContent = `Blatt ${w} gibt es in diesem Dokument nicht.`;
+    };
+    los.onclick = go; wert.onkeydown = (x) => { if (x.key === 'Enter') go(); };
+  }
+  if (reiter === 'text') {
+    const feld = p.querySelector('#gz-text'); feld.focus();
+    let t = null;
+    feld.oninput = () => { clearTimeout(t); t = setTimeout(() => suche(feld.value), 350); };
+    feld.onkeydown = (x) => { if (x.key === 'Enter') { x.preventDefault(); if (feld.value !== L.suchwort) suche(feld.value); else springeTreffer(x.shiftKey ? -1 : 1); } };
+    p.querySelector('#gz-vorher').onclick = () => springeTreffer(-1);
+    p.querySelector('#gz-nachher').onclick = () => springeTreffer(1);
+    zeigeTrefferZahl();
+  }
+}
+function bindeTabs(p) { p.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => zeigeGeheZu(b.dataset.t))); }
+const textCache = new Map(); // datei|seite -> { text, klein, stuecke }
+async function seitenText(datei, seite) {
+  const k = datei + '|' + seite;
+  if (textCache.has(k)) return textCache.get(k);
+  const pg = await (await ladePdf(datei)).getPage(seite);
+  const vp = pg.getViewport({ scale: 1 });
+  const tc = await pg.getTextContent();
+  let text = ''; const stuecke = [];
+  for (const it of tc.items) {
+    if (!it.str) { if (it.hasEOL) text += ' '; continue; }
+    const tx = it.transform, hoehe = Math.hypot(tx[2], tx[3]) || it.height || 10;
+    const [l, t, r, b] = vp.convertToViewportRectangle([tx[4], tx[5] - hoehe * 0.22, tx[4] + it.width, tx[5] + hoehe * 0.88]);
+    stuecke.push({ start: text.length, ende: text.length + it.str.length, x: Math.min(l, r) / vp.width, y: Math.min(t, b) / vp.height, w: Math.abs(r - l) / vp.width, h: Math.abs(b - t) / vp.height });
+    text += it.str + (it.hasEOL ? ' ' : '');
+  }
+  const ergebnis = { text, klein: text.toLowerCase(), stuecke };
+  textCache.set(k, ergebnis);
+  return ergebnis;
+}
+let suchAuftrag = 0;
+async function suche(wort) {
+  const auftrag = ++suchAuftrag;
+  L.suchwort = wort; L.treffer = []; L.trefferPos = -1;
+  const w = wort.trim().toLowerCase().replace(/\s+/g, ' ');
+  for (const v of L.ansichten) zeichneEbene(v);
+  if (!w) { zeigeTrefferZahl(); return; }
+  if ($('gz-zahl')) $('gz-zahl').textContent = 'sucht …';
+  let textGesamt = 0;
+  for (let i = 0; i < L.folge.length; i++) {
+    const e = L.folge[i]; if (e.art !== 'pdf') continue;
+    const st = await seitenText(e.datei, e.seite);
+    if (auftrag !== suchAuftrag) return;
+    textGesamt += st.text.trim().length;
+    // Leerraum zusammenfassen und die Stellen auf den Originaltext abbilden
+    let hay = ''; const abb = [];
+    for (let k = 0, vorLeer = false; k < st.klein.length; k++) { const leer = /\s/.test(st.klein[k]); if (leer && vorLeer) continue; abb.push(k); hay += leer ? ' ' : st.klein[k]; vorLeer = leer; }
+    let pos = hay.indexOf(w);
+    while (pos >= 0) {
+      const a = abb[pos], b = (abb[pos + w.length - 1] ?? a) + 1;
+      const rects = st.stuecke.filter((s) => s.ende > a && s.start < b).map((s) => {
+        const len = Math.max(1, s.ende - s.start), f0 = Math.max(0, a - s.start) / len, f1 = Math.min(len, b - s.start) / len;
+        return { x: s.x + s.w * f0, y: s.y, w: s.w * (f1 - f0), h: s.h };
+      });
+      L.treffer.push({ i, rects });
+      pos = hay.indexOf(w, pos + 1);
+    }
+  }
+  if (!textGesamt) { L.treffer = []; zeigeTrefferZahl('Dieses Dokument ist ein Bild ohne Text – Suche nicht möglich.'); return; }
+  L.trefferPos = L.treffer.findIndex((t) => t.i >= L.i); if (L.trefferPos < 0 && L.treffer.length) L.trefferPos = 0;
+  zeigeTrefferZahl();
+  if (L.trefferPos >= 0) springeTreffer(0); else for (const v of L.ansichten) zeichneEbene(v);
+}
+function zeigeTrefferZahl(text) {
+  const z2 = $('gz-zahl'); if (!z2) return;
+  z2.textContent = text ?? (!L.suchwort.trim() ? '' : L.treffer.length ? `${L.trefferPos + 1} von ${L.treffer.length} Treffern` : 'Kein Treffer');
+}
+function springeTreffer(schritt) {
+  if (!L.treffer.length) return;
+  L.trefferPos = (L.trefferPos + schritt + L.treffer.length) % L.treffer.length;
+  const t = L.treffer[L.trefferPos];
+  zeigeTrefferZahl();
+  if (einzelModus()) { if (t.i !== L.i) { L.i = t.i; zeigeEinzel(); } else zeichneEbene(L.ansichten[0]); }
+  else { for (const v of L.ansichten) zeichneEbene(v); springeInRolle(t.i, t.rects[0]?.y ?? 0); L.i = t.i; aktualisiereStand(); }
+}
+
+// ---------- Lesen und Schreiben nebeneinander (Umschalter) ----------
+const ANTEILE = { lesen: 1, 'lesen-gross': 0.68, halb: 0.5, 'schreiben-gross': 0.32, schreiben: 0 };
+let ansicht = localStorage.getItem('ansicht') || 'halb';
+let eigenerAnteil = Number(localStorage.getItem('eigenerAnteil')) || null;
+const lesAnteil = () => (ansicht === 'eigen' && eigenerAnteil ? eigenerAnteil : ANTEILE[ansicht] ?? 0.5);
+function speichereAnsicht() { localStorage.setItem('ansicht', ansicht); if (eigenerAnteil) localStorage.setItem('eigenerAnteil', String(eigenerAnteil)); }
+function waehleAnsicht(a) { ansicht = a; speichereAnsicht(); ordneFlaechen(); }
+for (const b of $('umschalter').children) b.onclick = () => waehleAnsicht(b.dataset.a);
+$('trenner-linie').addEventListener('pointerdown', (e) => {
+  e.preventDefault(); const t = $('trenner-linie'); t.setPointerCapture(e.pointerId);
+  const bew = (m) => { const r = Math.min(0.85, Math.max(0.15, m.clientX / innerWidth)); t.style.left = m.clientX - 4 + 'px'; $('leser').style.width = r * innerWidth + 'px'; $('mitschrift').style.left = r * innerWidth + 'px'; $('mitschrift').style.width = (1 - r) * innerWidth + 'px'; eigenerAnteil = r; };
+  const los = () => { t.removeEventListener('pointermove', bew); t.removeEventListener('pointerup', los); if (eigenerAnteil) { ansicht = 'eigen'; speichereAnsicht(); ordneFlaechen(); } };
+  t.addEventListener('pointermove', bew); t.addEventListener('pointerup', los);
+});
+
+// ---------- Meldung (kurz unten in der Mitte) ----------
+let meldungTimer = null;
+function zeigeMeldung(text) {
+  let m = $('meldung'); if (!m) { m = document.createElement('div'); m.id = 'meldung'; m.className = 'meldung'; document.body.append(m); }
+  m.textContent = text; m.classList.add('da'); clearTimeout(meldungTimer); meldungTimer = setTimeout(() => m.classList.remove('da'), 4200);
 }
 
 // ---------- Zerlegen und Hereinziehen ----------
@@ -513,31 +1288,33 @@ async function zerlegeDatei(datei) {
     const r = await fetch(`/api/zerlegen?akte=${encodeURIComponent(akte.id)}&datei=${encodeURIComponent(datei)}`, { method: 'POST' });
     const j = await r.json();
     if (!r.ok) throw new Error(j.fehler);
-    $('leser').hidden = true; leserDok = null;
+    $('leser').hidden = true; leserDok = null; ordneFlaechen();
     await ladeAktenliste(j.akte);
   } catch (e) { alert('Zerlegen hat nicht geklappt: ' + e.message); }
   arbeitet(null);
 }
+const MEDIEN_ENDUNGEN = /\.(mp3|wav|m4a|aac|ogg|oga|opus|wma|mp4|m4v|mov|webm|avi|mkv|jpg|jpeg|png|gif|webp|bmp)$/i;
 let ablageZaehler = 0;
 addEventListener('dragenter', (e) => {
   if (!e.dataTransfer?.types.includes('Files')) return;
   ablageZaehler++; $('ablage').hidden = false;
-  $('ablage').firstElementChild.textContent = akte && $('leser').hidden
-    ? 'PDF hier loslassen – kommt in diese Akte (auf einem Schriftsatz: wird dessen Anlage). Eine ganze Prozessakte aus RA-MICRO wird eine neue Akte.'
+  $('ablage').firstElementChild.textContent = akte && !offen()
+    ? 'Hier loslassen – PDF kommt in diese Akte (auf einem Schriftsatz: wird dessen Anlage). Ton, Video und Bilder kommen zu den Beweismitteln.'
     : 'PDF hier loslassen – die Akte wird eingelesen';
 });
 addEventListener('dragleave', () => { if (--ablageZaehler <= 0) { ablageZaehler = 0; $('ablage').hidden = true; } });
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', async (e) => {
   e.preventDefault(); ablageZaehler = 0; $('ablage').hidden = true;
-  const pdfs = [...(e.dataTransfer?.files ?? [])].filter((f) => f.name.toLowerCase().endsWith('.pdf'));
-  if (!pdfs.length) { alert('Bitte eine PDF-Datei auf den Tisch ziehen.'); return; }
-  // Akte offen (und kein Blatt aufgeschlagen): Dokument kommt in diese Akte.
-  // Auf einem Schriftsatz losgelassen → dessen Anlage; auf einem Anlagentisch → Anlage dieses Schriftsatzes.
-  if (akte && $('leser').hidden && !(akte.dokumente.length === 1 && akte.dokumente[0].gliederung > 1)) {
-    const unter = document.elementFromPoint(e.clientX, e.clientY)?.closest('.blatt');
+  const alle = [...(e.dataTransfer?.files ?? [])];
+  const medien = alle.filter((f) => MEDIEN_ENDUNGEN.test(f.name));
+  if (medien.length && akte) { await legeMedienAb(medien); return; }
+  const pdfs = alle.filter((f) => f.name.toLowerCase().endsWith('.pdf'));
+  if (!pdfs.length) { alert('Bitte eine PDF-Datei (oder Ton, Video, Bild) auf den Tisch ziehen.'); return; }
+  if (akte && !offen() && !(akte.dokumente.length === 1 && akte.dokumente[0].gliederung > 1)) {
+    const unter = document.elementFromPoint(e.clientX, e.clientY)?.closest('.blatt[data-datei]');
     const unterDok = unter ? dokument(unter.dataset.datei) : null;
-    const parent = unterDok ? (unterDok.art === 'anlage' ? unterDok.parent : unterDok.datei) : (aktiverTisch === 'haupt' ? null : aktiverTisch);
+    const parent = unterDok ? (unterDok.art === 'anlage' ? unterDok.parent : unterDok.datei) : (aktiverTisch === 'haupt' || aktiverTisch === TEPPICH || aktiverTisch === EXZERPT ? null : aktiverTisch);
     const r0 = $('platte').getBoundingClientRect(); const g = groesse();
     let x = Math.max(0, (e.clientX - r0.left) / g - 60), y = Math.max(0, (e.clientY - r0.top) / g - 40);
     arbeitet(pdfs.length > 1 ? `${pdfs.length} Dokumente werden aufgelegt …` : `„${pdfs[0].name}“ wird aufgelegt …`);
@@ -545,12 +1322,12 @@ addEventListener('drop', async (e) => {
       for (const f of pdfs) {
         const r = await fetch(`/api/ablegen?akte=${encodeURIComponent(akte.id)}&name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f });
         const j = await r.json(); if (!r.ok) throw new Error(j.fehler);
-        if (j.neueAkte) { arbeitet(null); await ladeAktenliste(j.akte); return; } // ganze Prozessakte → neue Akte
+        if (j.neueAkte) { arbeitet(null); await ladeAktenliste(j.akte); return; }
         (z().dokumente ??= {})[j.datei] = parent ? { parent } : { parent: null, x, y };
         x += 30; y += 30;
       }
-      clearTimeout(speicherTimer);
-      await fetch(`/api/zustand?akte=${encodeURIComponent(akte.id)}`, { method: 'PUT', body: JSON.stringify(z()) });
+      if (aktiverTisch === TEPPICH || aktiverTisch === EXZERPT) z().aktiverTisch = 'haupt';
+      await sofortSpeichern();
       await oeffneAkte(akte.id);
     } catch (err) { alert('Auflegen hat nicht geklappt: ' + err.message); }
     arbeitet(null);
@@ -567,32 +1344,22 @@ addEventListener('drop', async (e) => {
   arbeitet(null);
 });
 
-// ---------- Knöpfe und Tasten ----------
-$('akte').onchange = (e) => oeffneAkte(e.target.value);
-$('kleiner').onclick = () => { z().groesse = Math.max(0.5, +(groesse() - 0.2).toFixed(1)); speichern(); zeichneTisch(); };
-$('groesser').onclick = () => { z().groesse = Math.min(2.4, +(groesse() + 0.2).toFixed(1)); speichern(); zeichneTisch(); };
-$('ordnen').onclick = () => { legeAus(blaetterAufTisch(), false); speichern(); zeichneTisch(); };
-$('zuklappen').onclick = zuklappen;
-$('k-vollbild').disabled = true; $('k-vollbild').title = 'Kommt als Nächstes (Stufe 2)';
-$('seite-rahmen').onclick = (e) => {
-  if (e.target.closest('.lz, .markierung, .notiz')) return;
-  if (popZiel) { schliessePop(); return; }
-  if (modus) return; // mit Lupe, Textmarker oder Notiz klappt ein Klick nicht zu
-  zuklappen();
-};
-$('m-lupe').onclick = () => setzeModus('lupe');
-$('m-mark').onclick = () => setzeModus('mark');
-$('m-notiz').onclick = () => setzeModus('notiz');
-for (const f of MARKFARBEN) {
-  const b = document.createElement('button'); b.type = 'button'; b.style.background = f; b.title = 'Farbe des Textmarkers';
-  if (f === markFarbe) b.classList.add('an');
-  b.onclick = () => { markFarbe = f; for (const x of $('mark-farben').children) x.classList.toggle('an', x === b); };
-  $('mark-farben').append(b);
+// ---------- Ausgabe: das Buch (eine PDF mit allen Bearbeitungen) ----------
+async function gibBuchAus(was) {
+  await sofortSpeichern();
+  arbeitet(was === 'exzerpt' ? 'Das Exzerpt wird zu einer PDF zusammengefügt …' : 'Die Akte wird zu einer PDF zusammengefügt …');
+  try {
+    const r = await fetch(`/api/buch?akte=${encodeURIComponent(akte.id)}&was=${was}`, { method: 'POST' });
+    const j = await r.json(); if (!r.ok) throw new Error(j.fehler);
+    zeigeMeldung(`Fertig: „${j.datei}“ (${j.seiten} Seiten) liegt im Aktenordner unter „Ausgabe“ und wird geöffnet.`);
+  } catch (err) { alert('Das Zusammenfügen hat nicht geklappt: ' + err.message); }
+  arbeitet(null);
 }
-$('zurueck').onclick = () => zeigeSeite(leserSeite - 1);
-$('vor').onclick = () => zeigeSeite(leserSeite + 1);
-$('seitennr').onchange = (e) => zeigeSeite(parseInt(e.target.value, 10) || 1);
-$('lz-weg').onclick = entferneLesezeichen;
+
+// ---------- Knöpfe und Tasten ----------
+$('akte').onchange = (e) => { if (offen()) zuklappen(); oeffneAkte(e.target.value); };
+$('zurueck').onclick = () => blaettere(-1);
+$('vor').onclick = () => blaettere(1);
 $('zuordnung').onchange = (e) => aendereZuordnung(e.target.value);
 $('herkunft').onchange = (e) => {
   const d = leserDok; d.herkunft = e.target.value;
@@ -600,86 +1367,92 @@ $('herkunft').onchange = (e) => {
   speichern(); zeichneTisch();
 };
 $('zerlegen').onclick = () => zerlegeDatei(leserDok.datei);
-for (const f of FARBEN) {
-  const b = document.createElement('button'); b.type = 'button'; b.style.background = f; b.title = 'Lesezeichen auf diese Seite setzen';
-  b.onclick = () => setzeLesezeichen(f); $('lz-farben').append(b);
-}
-$('leser').addEventListener('click', (e) => { if (e.target === $('leser') || e.target.classList.contains('leser-mitte')) zuklappen(); });
+$('leser').addEventListener('click', (e) => { if (einzelModus() && (e.target === $('leser') || e.target === $('leser-mitte'))) zuklappen(); });
 let radSperre = 0;
 $('leser').addEventListener('wheel', (e) => {
+  if (!einzelModus() || e.target.closest('.einlage-text')) return;
   e.preventDefault();
   if (Date.now() < radSperre || Math.abs(e.deltaY) < 20) return;
-  radSperre = Date.now() + 220; zeigeSeite(leserSeite + (e.deltaY > 0 ? 1 : -1));
+  radSperre = Date.now() + 220; blaettere(e.deltaY > 0 ? 1 : -1);
 }, { passive: false });
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && popZiel) { schliessePop(); return; }
-  if ($('leser').hidden || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
-  if (e.key === 'Escape') { if (popZiel) schliessePop(); else if (modus) setzeModus(null); else zuklappen(); }
-  else if (e.key === 'ArrowRight' || e.key === 'PageDown') zeigeSeite(leserSeite + 1);
-  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') zeigeSeite(leserSeite - 1);
+  if (e.key === 'Escape' && !$('kiste-pop').hidden) { schliesseKistePop(); return; }
+  const imFeld = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT' || e.target.isContentEditable;
+  if (!offen() || imFeld) return;
+  if (geteilt() && e.key === 'Escape') return; // Escape schließt dann den Schreibblock (unten)
+  if (e.key === 'Escape') { if (modus) setzeModus(null); else zuklappen(); }
+  else if (einzelModus() && (e.key === 'ArrowRight' || e.key === 'PageDown')) blaettere(1);
+  else if (einzelModus() && (e.key === 'ArrowLeft' || e.key === 'PageUp')) blaettere(-1);
 });
 let groessenTimer;
-addEventListener('resize', () => { clearTimeout(groessenTimer); groessenTimer = setTimeout(() => { if (leserDok) zeigeSeite(leserSeite); }, 200); });
+addEventListener('resize', () => { clearTimeout(groessenTimer); groessenTimer = setTimeout(() => { if (offen()) ordneFlaechen(); else setzeKisteLage(); }, 200); });
 
-ladeAktenliste();
-
-// ---------- Neue Fassung des Tisches? Dann von selbst neu laden (nur wenn kein Blatt aufgeschlagen ist) ----------
+// ---------- Neue Fassung des Tisches? Dann von selbst neu laden (nur wenn nichts aufgeschlagen ist) ----------
 let meinStand = null;
 setInterval(async () => {
   try {
     const { stand } = await (await fetch('/api/stand', { cache: 'no-store' })).json();
     if (meinStand === null) meinStand = stand;
-    else if (stand !== meinStand && $('leser').hidden && $('mitschrift').hidden) location.reload();
+    else if (stand !== meinStand && !offen() && $('mitschrift').hidden && $('medien').hidden) location.reload();
   } catch { /* Server gerade nicht da */ }
 }, 15000);
 
-// ---------- Notizblock / Terminsmitschrift ----------
-const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const deDatum = (iso) => (iso ? iso.split('-').reverse().join('.') : '');
-let blockSchluessel = () => 'notizblock'; // gerade aufgeschlagenes Blatt
+// ---------- Schreibblock: Notiz / Terminsmitschrift / Schriftsatz ----------
+let blockSchluessel = () => 'notizblock';
 function zeigeBlock() {
   const t = akte?.termin;
-  $('block').hidden = !akte || aktiverTisch !== 'haupt';
+  const b = $('block');
+  b.hidden = !akte || aktiverTisch !== 'haupt' || !$('mitschrift').hidden || (offen() && einzelModus());
+  b.classList.toggle('klein', offen() && L.stufe === 3 && !geteilt());
+  b.style.left = b.style.top = b.style.right = b.style.bottom = '';
+  if (b.classList.contains('klein')) {
+    const p = JSON.parse(localStorage.getItem('blockLage-klein') || 'null');
+    if (p) { b.style.left = Math.min(innerWidth - 120, p.x) + 'px'; b.style.top = Math.min(innerHeight - 140, p.y) + 'px'; b.style.right = 'auto'; b.style.bottom = 'auto'; }
+  }
   $('block-titel').textContent = 'Schreibblock';
   $('block-unter').innerHTML = (t ? `• Terminsmitschrift ${deDatum(t.datum)}<br>` : '') + '• Notiz<br>• Schriftsatz (Word)<br><i>anklicken zum Auswählen</i>';
-  if (!$('block-menue').hidden && $('block').hidden) $('block-menue').hidden = true;
+  if (!$('block-menue').hidden && b.hidden) $('block-menue').hidden = true;
 }
 function kopfVorlage(t) {
   const hk = '<span class="hk" contenteditable="false">☐</span>';
-  const z = (k, w) => `<tr><td>${k}</td><td>${w}</td></tr>`;
+  const zl = (k, w) => `<tr><td>${k}</td><td>${w}</td></tr>`;
   let h = `<h2>Terminsmitschrift</h2><table>`;
-  h += z('Gericht', esc([t.gericht, t.kammer].filter(Boolean).join(', ')) + (t.richter ? ' – ' + esc(t.richter) : ''));
-  h += z('Aktenzeichen', esc(t.az));
-  if (t.kurz) h += z('Sache', esc(t.kurz));
-  h += z('Termin', `${esc(t.wochentag)}, ${deDatum(t.datum)}, ${esc(t.zeit)} Uhr – ${esc(t.art)}`);
-  h += z('Ort', esc(t.ort));
-  h += z('Beginn / Ende', '…… Uhr / …… Uhr');
+  h += zl('Gericht', esc([t.gericht, t.kammer].filter(Boolean).join(', ')) + (t.richter ? ' – ' + esc(t.richter) : ''));
+  h += zl('Aktenzeichen', esc(t.az));
+  if (t.kurz) h += zl('Sache', esc(t.kurz));
+  h += zl('Termin', `${esc(t.wochentag)}, ${deDatum(t.datum)}, ${esc(t.zeit)} Uhr – ${esc(t.art)}`);
+  h += zl('Ort', esc(t.ort));
+  h += zl('Beginn / Ende', '…… Uhr / …… Uhr');
   h += `</table><h3>Erschienen</h3><table>`;
-  if (t.klaeger) h += z('Kläger', `${hk}${esc(t.klaeger)}`);
-  if (t.klaegerAnwalt) h += z('für den Kläger', `${hk}${esc(t.klaegerAnwalt)}`);
-  if (t.beklagte) h += z('Beklagte', `${hk}${esc(t.beklagte)}`);
-  if (t.beklagteAnwalt) h += z('für die Beklagte', `${hk}${esc(t.beklagteAnwalt)}`);
-  h += z('weitere', '…');
+  if (t.klaeger) h += zl('Kläger', `${hk}${esc(t.klaeger)}`);
+  if (t.klaegerAnwalt) h += zl('für den Kläger', `${hk}${esc(t.klaegerAnwalt)}`);
+  if (t.beklagte) h += zl('Beklagte', `${hk}${esc(t.beklagte)}`);
+  if (t.beklagteAnwalt) h += zl('für die Beklagte', `${hk}${esc(t.beklagteAnwalt)}`);
+  h += zl('weitere', '…');
   h += `</table>`;
   if (t.zeugen?.length) {
     h += `<h3>Zeugen</h3><table>`;
-    for (const w of t.zeugen) h += z(esc(w.zeit) + ' Uhr', `${hk}<b>${esc(w.name)}</b><br><span class="klein">Beweisthema: ${esc(w.thema)}</span>`);
+    for (const w of t.zeugen) h += zl(esc(w.zeit) + ' Uhr', `${hk}<b>${esc(w.name)}</b><br><span class="klein">Beweisthema: ${esc(w.thema)}</span>`);
     h += `</table>`;
   }
   h += `<h3>Verlauf</h3><p><br></p>`;
   return h;
 }
+/** art: 'termin' | 'notiz' | 'medium:<Datei>' (Notiz zu einer Aufnahme) */
 function oeffneBlock(art) {
   $('block-menue').hidden = true;
   const termin = art === 'termin' && akte.termin;
-  const k = termin ? 'termin-' + akte.termin.datum : 'notizblock';
+  const medium = art.startsWith('medium:') ? art.slice(7) : null;
+  const k = termin ? 'termin-' + akte.termin.datum : medium ? 'medium-' + medium : 'notizblock';
   blockSchluessel = () => k;
-  const m = ((z().mitschriften ??= {})[k] ??= { html: termin ? kopfVorlage(akte.termin) : '<h2>Notizen</h2><p><br></p>' });
-  $('ms-titel').textContent = termin ? `Terminsmitschrift ${deDatum(akte.termin.datum)} – ${akte.name}` : `Notiz – ${akte.name}`;
+  const m = ((z().mitschriften ??= {})[k] ??= { html: termin ? kopfVorlage(akte.termin) : medium ? `<h2>Notizen zu „${esc(medium)}“</h2><p><br></p>` : '<h2>Notizen</h2><p><br></p>' });
+  $('ms-titel').textContent = termin ? `Terminsmitschrift ${deDatum(akte.termin.datum)} – ${akte.name}` : medium ? `Notiz zur Aufnahme „${medium}“` : `Notiz – ${akte.name}`;
   $('ms-papier').innerHTML = m.html;
-  $('mitschrift').hidden = false; $('block').hidden = true;
+  $('ms-zeitmarke').hidden = !medium;
+  $('mitschrift').hidden = false;
   speichern();
-  // Schreibmarke ans Ende
+  ordneFlaechen();
   const p = $('ms-papier'); p.focus();
   const r = document.createRange(); r.selectNodeContents(p); r.collapse(false);
   const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
@@ -690,24 +1463,42 @@ function sichereBlock() {
   speichern();
   $('ms-fuss').textContent = 'Gespeichert ' + new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr';
 }
-function schliesseBlock() { sichereBlock(); $('mitschrift').hidden = true; zeigeBlock(); }
-$('block').onclick = zeigeMenue;
+function schliesseBlock() { sichereBlock(); $('mitschrift').hidden = true; ordneFlaechen(); }
+// Schreibblock: Klick öffnet die Auswahl; ganz groß (klein und verschiebbar) mit der Maus verschieben
+$('block').addEventListener('pointerdown', (e) => {
+  const b = $('block'); if (!b.classList.contains('klein') || e.button !== 0) return;
+  const r = b.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top, sx = e.clientX, sy = e.clientY;
+  let gezogen = false; b.setPointerCapture(e.pointerId);
+  const bew = (m) => {
+    if (!gezogen && Math.hypot(m.clientX - sx, m.clientY - sy) < 5) return; gezogen = true;
+    b.style.left = Math.max(4, Math.min(innerWidth - r.width - 4, m.clientX - dx)) + 'px'; b.style.top = Math.max(62, Math.min(innerHeight - r.height - 4, m.clientY - dy)) + 'px'; b.style.right = 'auto'; b.style.bottom = 'auto';
+  };
+  const los = () => { b.removeEventListener('pointermove', bew); b.removeEventListener('pointerup', los); if (gezogen) { b.dataset.gezogen = '1'; localStorage.setItem('blockLage-klein', JSON.stringify({ x: parseFloat(b.style.left), y: parseFloat(b.style.top) })); } };
+  b.addEventListener('pointermove', bew); b.addEventListener('pointerup', los);
+});
+$('block').onclick = () => { const b = $('block'); if (b.dataset.gezogen) { delete b.dataset.gezogen; return; } zeigeMenue(); };
 
 // ---------- Auswahl: Notiz, Terminsmitschrift, Schriftsatz (Word) ----------
 async function zeigeMenue() {
   const m = $('block-menue'); const t = akte.termin;
   let h = '<div class="bm-kopf">Was möchten Sie schreiben?</div>';
   if (t) h += `<button type="button" class="bm-wahl" data-art="termin"><b>Terminsmitschrift</b><span>${esc(t.wochentag ?? '')} ${deDatum(t.datum)}, ${esc(t.zeit)} Uhr – Kopf schon ausgefüllt</span></button>`;
-  h += `<button type="button" class="bm-wahl" data-art="notiz"><b>Notiz</b><span>freie Notizen zu dieser Akte</span></button>`;
+  h += `<button type="button" class="bm-wahl" data-art="notiz"><b>Notiz</b><span>freie Notizen zu dieser Akte${offen() ? ' – neben dem Dokument' : ''}</span></button>`;
   h += `<div class="bm-wahl bm-ss"><b>Schriftsatz an das Gericht (Word)</b><span>Briefkopf, Gericht und Rubrum sind schon eingetragen</span>
         <div class="bm-zeile"><input id="bm-titel" placeholder="Überschrift, z. B. Klageerwiderung" maxlength="80">
         <button type="button" id="bm-anlegen" class="haupt">In Word anlegen</button></div></div>`;
+  h += `<label class="bm-daneben"><input type="checkbox" id="bm-nebeneinander" ${localStorage.getItem('wordDaneben') === 'ja' ? 'checked' : ''}> Word rechts neben den Tisch legen (Tisch links)</label>`;
   h += '<div id="bm-entwuerfe"></div><button type="button" class="bm-schliessen" id="bm-zu">Schließen</button>';
   m.innerHTML = h; m.hidden = false;
+  const r = $('block').getBoundingClientRect();
+  m.style.right = 'auto'; m.style.bottom = 'auto';
+  m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth)) + 'px';
+  m.style.top = Math.max(62, r.top - m.offsetHeight - 12) + 'px';
   m.querySelectorAll('[data-art]').forEach((b) => (b.onclick = () => oeffneBlock(b.dataset.art)));
   $('bm-zu').onclick = () => (m.hidden = true);
   $('bm-anlegen').onclick = legeSchriftsatzAn;
   $('bm-titel').onkeydown = (e) => { if (e.key === 'Enter') legeSchriftsatzAn(); };
+  $('bm-nebeneinander').onchange = (e) => localStorage.setItem('wordDaneben', e.target.checked ? 'ja' : 'nein');
   zeigeEntwuerfe();
 }
 async function zeigeEntwuerfe() {
@@ -720,13 +1511,19 @@ async function zeigeEntwuerfe() {
   $('bm-entwuerfe').querySelectorAll('[data-datei]').forEach((b) => (b.onclick = async () => {
     await fetch(`/api/oeffnen?akte=${encodeURIComponent(akte.id)}&datei=${encodeURIComponent(b.dataset.datei)}`, { method: 'POST' });
     b.querySelector('span').textContent = 'wird in Word geöffnet …';
+    if (localStorage.getItem('wordDaneben') === 'ja') legeWordDaneben(b.dataset.datei);
     setTimeout(() => ($('block-menue').hidden = true), 1500);
   }));
+}
+function legeWordDaneben(datei) {
+  fetch(`/api/nebeneinander?datei=${encodeURIComponent(datei)}`, { method: 'POST' }).then((r) => r.json())
+    .then((j) => { if (!j.ok) zeigeMeldung('Word konnte nicht daneben gelegt werden: ' + (j.fehler ?? 'Fenster nicht gefunden')); }).catch(() => {});
 }
 async function legeSchriftsatzAn() {
   const knopf = $('bm-anlegen'); knopf.disabled = true; knopf.textContent = 'Word öffnet …';
   const r = await (await fetch(`/api/schriftsatz?akte=${encodeURIComponent(akte.id)}&titel=${encodeURIComponent($('bm-titel').value)}`, { method: 'POST' })).json();
   knopf.textContent = r.datei ? 'Angelegt' : 'Fehler: ' + (r.fehler ?? '');
+  if (r.datei && localStorage.getItem('wordDaneben') === 'ja') legeWordDaneben(r.datei);
   await zeigeEntwuerfe();
   setTimeout(() => ($('block-menue').hidden = true), 2500);
 }
@@ -739,32 +1536,43 @@ document.addEventListener('selectionchange', () => {
 });
 $('ms-papier').addEventListener('click', (e) => {
   if (e.target.classList?.contains('hk')) { e.target.textContent = e.target.textContent === '☐' ? '☑' : '☐'; sichereBlock(); }
+  const zm = e.target.closest?.('.zeitmarke'); // Stelle einer Aufnahme: anklicken springt dorthin
+  if (zm) { e.preventDefault(); springeInAufnahme(zm.dataset.datei, Number(zm.dataset.t)); }
 });
 for (const b of document.querySelectorAll('.ms-knoepfe [data-befehl]')) {
-  b.onmousedown = (e) => e.preventDefault(); // Schreibmarke im Text lassen
+  b.onmousedown = (e) => e.preventDefault();
   b.onclick = () => {
     const c = b.dataset.befehl;
-    // Schreibmarke zurückholen, falls der Klick sie aus dem Text genommen hat
     if (document.activeElement !== $('ms-papier')) {
       $('ms-papier').focus();
       if (letzteStelle) { getSelection().removeAllRanges(); getSelection().addRange(letzteStelle); }
     }
     if (c === 'drucken') { sichereBlock(); print(); return; }
-    if (c === 'uhrzeit') {
+    if (c === 'einlegen') {
+      sichereBlock();
+      const e = neuesEinlegeblatt($('ms-papier').innerHTML);
+      if (offen() && L.quelle?.art === 'dok') { legeEinHier(e); zeigeMeldung('Die Notiz liegt jetzt als Einlegeblatt im Dokument.'); }
+      else { zeichneTisch(); zeigeMeldung('Die Notiz liegt jetzt als eigenes Blatt auf dem Arbeitstisch. Auf ein Dokument ziehen = dort einlegen.'); }
+      return;
+    }
+    if (c === 'uhrzeit' || c === 'zeitmarke') {
       let n = getSelection().anchorNode;
       if (n === $('ms-papier')) n = n.childNodes[getSelection().anchorOffset - 1] ?? n;
       const blk = n && (n.nodeType === 1 ? n : n.parentElement)?.closest('p,div,li,h3');
       if (blk && blk !== $('ms-papier') && blk.textContent.trim()) document.execCommand('insertParagraph');
-      document.execCommand('insertText', false, new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr: ');
+      if (c === 'uhrzeit') document.execCommand('insertText', false, new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr: ');
+      else {
+        const sp = aktuellerSpieler(); const t = sp ? sp.currentTime : 0;
+        document.execCommand('insertHTML', false, `<span class="zeitmarke" contenteditable="false" data-datei="${esc(medienOffen?.datei ?? '')}" data-t="${t.toFixed(1)}" title="Anklicken: Aufnahme an dieser Stelle abspielen">⏱ ${zeitText(t)}</span>&nbsp;`);
+      }
     } else if (c === 'h3') document.execCommand('formatBlock', false, 'h3');
     else document.execCommand(c);
     sichereBlock();
   };
 }
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('mitschrift').hidden) schliesseBlock(); else if (e.key === 'Escape') $('block-menue').hidden = true; });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('mitschrift').hidden && !popZiel && $('kiste-pop').hidden) schliesseBlock(); else if (e.key === 'Escape') $('block-menue').hidden = true; });
 
-
-// ---------- Tischfarbe (gilt auf allen Rechnern: Einstellung liegt bei den Akten in OneDrive) ----------
+// ---------- Tischfarbe (gilt auf allen Rechnern: Einstellung liegt bei den Akten) ----------
 const TISCHFARBEN = [['#2f5d3a', 'Grün'], ['#1f6f43', 'Billard'], ['#5f7f63', 'Salbei'], ['#26453a', 'Tanne'],
   ['#2c4a6b', 'Blau'], ['#4a4f57', 'Grau'], ['#6b4a2f', 'Holz'], ['#5c2a2a', 'Bordeaux']];
 let einstellungen = {};
@@ -781,15 +1589,20 @@ function zeichneFarbwahl() {
   $('fw-felder').innerHTML = TISCHFARBEN.map(([f, n]) => `<button type="button" data-f="${f}" style="background:${f}" class="${f === jetzt ? 'an' : ''}">${n}</button>`).join('');
   $('fw-felder').querySelectorAll('button').forEach((b) => (b.onclick = () => waehleFarbe(b.dataset.f)));
   $('fw-eigen').value = /^#[0-9a-f]{6}$/.test(jetzt) ? jetzt : '#2f5d3a';
+  legeNebenKiste($('farbwahl'));
 }
 $('fw-eigen').oninput = (e) => waehleFarbe(e.target.value);
-$('farbe').onclick = () => { $('mitnehmen-info').hidden = true; const w = $('farbwahl'); w.hidden = !w.hidden; if (!w.hidden) zeichneFarbwahl(); };
+function legeNebenKiste(el) {
+  const k = $('kiste').getBoundingClientRect();
+  el.style.right = 'auto'; el.style.left = Math.max(8, k.left - el.offsetWidth - 12) + 'px'; el.style.top = Math.max(62, k.top) + 'px';
+}
 
 // ---------- Für den Termin mitnehmen ----------
 function zeigeMitnehmenKnopf() {
+  const b = $('mitnehmen'); if (!b) return;
   const an = !!(akte && z().mitnehmen);
-  $('mitnehmen').classList.toggle('an', an);
-  $('mitnehmen').textContent = an ? '🧳 Wird mitgenommen' : '🧳 Mitnehmen';
+  b.classList.toggle('an', an);
+  b.querySelector('span').textContent = an ? 'Wird mitgenommen' : 'Mitnehmen';
 }
 async function zeigeMitnehmenInfo() {
   const box = $('mitnehmen-info'); const an = !!z().mitnehmen;
@@ -812,14 +1625,14 @@ async function zeigeMitnehmenInfo() {
     }
     h += '<button type="button" id="mn-aus">Nicht mehr mitnehmen</button>';
   }
-  box.innerHTML = h; box.hidden = false;
+  box.innerHTML = h; box.hidden = false; legeNebenKiste(box);
   const setze = (wert) => { if (wert) z().mitnehmen = true; else delete z().mitnehmen; speichern(); zeigeMitnehmenKnopf(); setTimeout(zeigeMitnehmenInfo, 300); };
   $('mn-an')?.addEventListener('click', () => setze(true));
   $('mn-aus')?.addEventListener('click', () => setze(false));
 }
-$('mitnehmen').onclick = () => { $('farbwahl').hidden = true; if (!$('mitnehmen-info').hidden) { $('mitnehmen-info').hidden = true; return; } zeigeMitnehmenInfo(); };
 document.addEventListener('mousedown', (e) => {
   for (const id of ['farbwahl', 'mitnehmen-info']) if (!$(id).hidden && !$(id).contains(e.target) && !e.target.closest('#farbe,#mitnehmen')) $(id).hidden = true;
+  if (!$('kiste-pop').hidden && !$('kiste-pop').contains(e.target) && !$('kiste').contains(e.target) && !e.target.closest('.lseite')) schliesseKistePop();
 });
 
 // ---------- Eingang: PDFs, die lose in den Akten-Ordner gelegt wurden (z. B. aus RA-MICRO nachgereicht) ----------
@@ -827,9 +1640,8 @@ let eingangStand = '', eingangGesehen = 0, eingangGesehen0 = false;
 async function pruefeEingang() {
   let liste = [], erledigt = [];
   try { const a = await (await fetch('/api/eingang')).json(); liste = a.offen; erledigt = a.erledigt; } catch { return; }
-  // von der Automatik Hereingelegtes: Akte neu laden bzw. neue Akte öffnen
   const neuSeit = erledigt.filter((x) => x.zeit > eingangGesehen); if (erledigt.length) eingangGesehen = Math.max(eingangGesehen, ...erledigt.map((x) => x.zeit));
-  if (neuSeit.length && eingangGesehen0) {
+  if (neuSeit.length && eingangGesehen0 && !offen()) {
     const neueAkte = neuSeit.find((x) => x.neueAkte);
     if (neueAkte) { await ladeAktenliste(neueAkte.akte); return; }
     if (akte && neuSeit.some((x) => x.akte === akte.id)) { await oeffneAkte(akte.id); return; }
@@ -860,9 +1672,7 @@ async function pruefeEingang() {
       const r = await fetch(`/api/eingang?datei=${encodeURIComponent(e.datei)}&ziel=${encodeURIComponent(ziel)}`, { method: 'POST' });
       const j = await r.json(); if (!r.ok) throw new Error(j.fehler);
       eingangStand = '';
-      if (ziel !== 'neu' && akte) { // neu Hereingekommenes auf den Arbeitstisch, frei hingelegt
-        localStorage.setItem('akte', j.akte);
-      }
+      if (ziel !== 'neu' && akte) localStorage.setItem('akte', j.akte);
       await ladeAktenliste(j.akte);
     } catch (err) { alert('Das hat nicht geklappt: ' + err.message); }
     arbeitet(null);
@@ -870,3 +1680,93 @@ async function pruefeEingang() {
 }
 setInterval(pruefeEingang, 10000);
 addEventListener('focus', pruefeEingang);
+
+// ---------- Beweismittel: Kassettenrekorder (Ton) und Videorekorder (Video und Bilder) ----------
+let medienOffen = null; // { art: 'ton'|'video', datei }
+const IST_TON = /\.(mp3|wav|m4a|aac|ogg|oga|opus|wma)$/i, IST_BILD = /\.(jpg|jpeg|png|gif|webp|bmp)$/i;
+const zeitText = (t) => { t = Math.max(0, Math.floor(t)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+const medienUrl = (datei) => `/api/medium?akte=${encodeURIComponent(akte.id)}&datei=${encodeURIComponent(datei)}`;
+function aktuellerSpieler() { return $('medien').querySelector('audio, video'); }
+async function legeMedienAb(dateien) {
+  arbeitet(dateien.length > 1 ? `${dateien.length} Beweismittel werden abgelegt …` : `„${dateien[0].name}“ wird zu den Beweismitteln gelegt …`);
+  let letzte = null;
+  try {
+    for (const f of dateien) {
+      const r = await fetch(`/api/medium?akte=${encodeURIComponent(akte.id)}&name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f });
+      const j = await r.json(); if (!r.ok) throw new Error(j.fehler); letzte = j.datei;
+    }
+  } catch (err) { alert('Ablegen hat nicht geklappt: ' + err.message); }
+  arbeitet(null);
+  if (letzte) zeigeMedien(IST_TON.test(letzte) ? 'ton' : 'video', letzte);
+}
+async function zeigeMedien(art, datei = null) {
+  const box = $('medien');
+  const liste = (await (await fetch(`/api/medien?akte=${encodeURIComponent(akte.id)}`)).json()).filter((m) => art === 'ton' ? IST_TON.test(m.datei) : !IST_TON.test(m.datei));
+  if (!datei && medienOffen?.art === art) datei = medienOffen.datei;
+  if (datei && !liste.some((m) => m.datei === datei)) datei = null;
+  medienOffen = { art, datei };
+  let h = `<div class="md-kopf" id="md-griff"><b>${art === 'ton' ? 'Kassettenrekorder – Tonaufnahmen' : 'Videorekorder – Videos und Bilder'}</b><button type="button" id="md-zu" title="Schließen">✕</button></div>`;
+  h += `<div class="md-leib"><div class="md-liste">`;
+  h += liste.length ? liste.map((m) => `<button type="button" class="md-datei${m.datei === datei ? ' an' : ''}" data-datei="${esc(m.datei)}">${IST_TON.test(m.datei) ? '🎧' : IST_BILD.test(m.datei) ? '🖼' : '🎬'} ${esc(m.datei)}</button>`).join('')
+    : `<div class="md-leer">Noch keine ${art === 'ton' ? 'Tonaufnahmen' : 'Videos oder Bilder'} in dieser Akte.</div>`;
+  h += `<div class="md-hinweis">Neue Dateien: einfach auf den Tisch ziehen.</div></div><div class="md-spieler">`;
+  if (datei) {
+    const url = medienUrl(datei);
+    if (IST_TON.test(datei)) h += `<div class="md-kassette"><span class="spule"></span><span class="md-name">${esc(datei)}</span><span class="spule"></span></div><audio controls preload="metadata" src="${url}"></audio>`;
+    else if (IST_BILD.test(datei)) h += `<img src="${url}" alt="">`;
+    else h += `<video controls preload="metadata" src="${url}"></video>`;
+    h += `<div class="md-knoepfe">`;
+    if (!IST_BILD.test(datei)) h += `<button type="button" id="md-notiz">✍ Notiz zur Aufnahme (mit Zeitstellen)</button>`;
+    if (!IST_TON.test(datei)) h += `<button type="button" id="md-blatt" class="haupt">${IST_BILD.test(datei) ? '📄 Bild als Blatt auf den Tisch' : '📄 Standbild als Blatt auf den Tisch'}</button>`;
+    h += `</div>`;
+  } else h += `<div class="md-leer">Links eine Datei auswählen.</div>`;
+  h += `</div></div>`;
+  box.innerHTML = h; box.hidden = false;
+  const p = JSON.parse(localStorage.getItem('medienLage') || 'null');
+  if (p) { box.style.left = Math.min(innerWidth - 200, p.x) + 'px'; box.style.top = Math.min(innerHeight - 100, Math.max(62, p.y)) + 'px'; }
+  $('md-zu').onclick = () => { box.hidden = true; box.innerHTML = ''; medienOffen = null; };
+  box.querySelectorAll('[data-datei]').forEach((b) => (b.onclick = () => zeigeMedien(art, b.dataset.datei)));
+  $('md-notiz')?.addEventListener('click', () => oeffneBlock('medium:' + datei));
+  $('md-blatt')?.addEventListener('click', () => legeStandbildAuf(datei));
+  const sp = aktuellerSpieler();
+  if (sp) { const k = box.querySelector('.md-kassette'); sp.addEventListener('play', () => k?.classList.add('laeuft')); sp.addEventListener('pause', () => k?.classList.remove('laeuft')); }
+  const griff = $('md-griff');
+  griff.onpointerdown = (e) => {
+    if (e.target.closest('button')) return;
+    const r = box.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top; griff.setPointerCapture(e.pointerId);
+    const bew = (m) => { box.style.left = Math.max(0, Math.min(innerWidth - 120, m.clientX - dx)) + 'px'; box.style.top = Math.max(58, Math.min(innerHeight - 40, m.clientY - dy)) + 'px'; };
+    const los = () => { griff.removeEventListener('pointermove', bew); griff.removeEventListener('pointerup', los); localStorage.setItem('medienLage', JSON.stringify({ x: parseFloat(box.style.left), y: parseFloat(box.style.top) })); };
+    griff.addEventListener('pointermove', bew); griff.addEventListener('pointerup', los);
+  };
+}
+async function springeInAufnahme(datei, t) {
+  if (!datei) return;
+  if (medienOffen?.datei !== datei) await zeigeMedien(IST_TON.test(datei) ? 'ton' : 'video', datei);
+  const sp = aktuellerSpieler(); if (!sp) return;
+  const los = () => { sp.currentTime = t; sp.play().catch(() => {}); };
+  if (sp.readyState >= 1) los(); else sp.addEventListener('loadedmetadata', los, { once: true });
+}
+async function legeStandbildAuf(datei) {
+  let name;
+  const sp = $('medien').querySelector('video'), img = $('medien').querySelector('img');
+  const c = document.createElement('canvas');
+  if (sp) { sp.pause(); c.width = sp.videoWidth; c.height = sp.videoHeight; c.getContext('2d').drawImage(sp, 0, 0); name = `Standbild ${datei.replace(/\.[^.]+$/, '')} bei ${zeitText(sp.currentTime).replace(/:/g, '.')}`; }
+  else if (img) { c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0); name = `Bild ${datei.replace(/\.[^.]+$/, '')}`; }
+  else return;
+  if (!c.width) { alert('Das Bild ist noch nicht geladen.'); return; }
+  const bild = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92));
+  arbeitet('Das Bild wird als Blatt auf den Tisch gelegt …');
+  try {
+    const r = await fetch(`/api/standbild?akte=${encodeURIComponent(akte.id)}&name=${encodeURIComponent(name)}&quelle=${encodeURIComponent(datei)}${sp ? '&zeit=' + sp.currentTime.toFixed(1) : ''}`, { method: 'POST', body: bild });
+    const j = await r.json(); if (!r.ok) throw new Error(j.fehler);
+    (z().dokumente ??= {})[j.datei] = { parent: null };
+    z().aktiverTisch = 'haupt';
+    await sofortSpeichern(); await oeffneAkte(akte.id);
+    zeigeMeldung(`„${name}“ liegt jetzt als Blatt auf dem Arbeitstisch.`);
+  } catch (err) { alert('Das hat nicht geklappt: ' + err.message); }
+  arbeitet(null);
+}
+$('g-ton').onclick = () => zeigeMedien('ton');
+$('g-video').onclick = () => zeigeMedien('video');
+
+ladeAktenliste();

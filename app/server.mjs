@@ -12,6 +12,51 @@ import { ordneAkte } from './ordnen.mjs';
 import { kopfAus, schriftsatzDocx } from './schriftsatz.mjs';
 import { spawn } from 'node:child_process';
 import { abgleichen, liesAlleStaende, RECHNER, bestimmeOrt, letzterAbgleich } from './abgleich.mjs';
+import { baueBuch, bildAlsPdf } from './buch.mjs';
+import { createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+const AUSGABE_ORDNER = 'Ausgabe', BEWEIS_ORDNER = 'Beweismittel';
+const KEINE_AKTE = new Set([AUSGABE_ORDNER, BEWEIS_ORDNER, 'Schriftsätze']); // Unterordner einer Akte, keine eigenen Akten
+const MEDIEN_TYPEN = { '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg', '.wma': 'audio/x-ms-wma', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
+  '.avi': 'video/x-msvideo', '.mkv': 'video/x-matroska', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.bmp': 'image/bmp' };
+const zz2 = (n) => String(n).padStart(2, '0');
+const zeitstempel = () => { const j = new Date(); return `${j.getFullYear()}-${zz2(j.getMonth() + 1)}-${zz2(j.getDate())} ${zz2(j.getHours())}.${zz2(j.getMinutes())}`; };
+const sauberName = (n) => basename(String(n ?? '')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+async function freierName(ordner, name) {
+  const ext = extname(name), st = name.slice(0, name.length - ext.length); let n = name;
+  for (let i = 2; await stat(join(ordner, n)).then(() => true, () => false); i++) n = `${st} (${i})${ext}`;
+  return n;
+}
+/** Word-Fenster rechts, Tisch-Fenster links (nur Windows): kleines PowerShell-Programm mit user32 */
+function legeNebeneinander(datei) {
+  return new Promise((ok) => {
+    if (process.platform !== 'win32') return ok({ ok: false, fehler: 'nur unter Windows' });
+    const stamm = basename(datei).replace(/\.docx$/i, '').replace(/'/g, "''");
+    const ps = `
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Fenster { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int hh, uint f);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }
+"@
+[void][Fenster]::SetProcessDPIAware()
+Add-Type -AssemblyName System.Windows.Forms
+$f = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$halb = [int]($f.Width / 2)
+$word = $null
+for ($i = 0; $i -lt 40 -and -not $word; $i++) { $word = Get-Process WINWORD -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*${stamm}*' } | Select-Object -First 1; if (-not $word) { Start-Sleep -Milliseconds 500 } }
+if (-not $word) { 'kein Word'; exit }
+$tisch = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'E-Akte-Tisch*' } | Select-Object -First 1
+[void][Fenster]::ShowWindow($word.MainWindowHandle, 9)
+[void][Fenster]::SetWindowPos($word.MainWindowHandle, [IntPtr]::Zero, $f.X + $halb, $f.Y, $f.Width - $halb, $f.Height, 0x40)
+if ($tisch) { [void][Fenster]::ShowWindow($tisch.MainWindowHandle, 9); [void][Fenster]::SetWindowPos($tisch.MainWindowHandle, [IntPtr]::Zero, $f.X, $f.Y, $halb, $f.Height, 0x40) }
+'ok'`;
+    const p = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps], { windowsHide: true });
+    let aus = ''; p.stdout.on('data', (d) => (aus += d)); p.on('error', () => ok({ ok: false, fehler: 'PowerShell fehlt' }));
+    p.on('close', () => ok(/ok\s*$/.test(aus.trim()) ? { ok: true } : { ok: false, fehler: aus.includes('kein Word') ? 'Word-Fenster nicht gefunden' : aus.trim().slice(-200) }));
+  });
+}
 const EINSTELLUNGEN = () => join(AKTEN, '.e-akte-tisch', 'einstellungen.json');
 const ENTWURF_ORDNER = 'Schriftsätze';
 // Datei mit dem zuständigen Programm (Word) öffnen – Windows über den Explorer, Mac über „open“
@@ -168,7 +213,7 @@ async function listeAkten() {
     }
     if (tiefe >= 3) return;
     for (const e of await readdir(ordner, { withFileTypes: true })) {
-      if (e.isDirectory() && !e.name.startsWith('.')) await lauf(join(ordner, e.name), tiefe + 1);
+      if (e.isDirectory() && !e.name.startsWith('.') && !(ordner !== AKTEN && KEINE_AKTE.has(e.name))) await lauf(join(ordner, e.name), tiefe + 1);
     }
   }
   await mkdir(AKTEN, { recursive: true });
@@ -336,6 +381,62 @@ const server = http.createServer(async (req, res) => {
       if (q('oeffnen') !== 'nein') oeffneMitWindows(pfad);
       return json(res, 200, { datei: name, kopf });
     }
+    if (url.pathname === '/api/buch' && req.method === 'POST') {
+      const id = q('akte') ?? ''; const ordner = innerhalb(AKTEN, id);
+      const was = q('was') === 'exzerpt' ? 'exzerpt' : 'akte';
+      const a = await ladeAkte(id);
+      const { daten, seiten } = await baueBuch(ordner, a, was);
+      await mkdir(join(ordner, AUSGABE_ORDNER), { recursive: true });
+      const name = await freierName(join(ordner, AUSGABE_ORDNER), `${zeitstempel()} ${was === 'exzerpt' ? 'Exzerpt' : 'Akte'} ${sauberName(a.name)}.pdf`);
+      const pfad = join(ordner, AUSGABE_ORDNER, name);
+      await writeFile(pfad, daten);
+      if (q('oeffnen') !== 'nein') oeffneMitWindows(pfad);
+      return json(res, 200, { datei: name, seiten });
+    }
+    if (url.pathname === '/api/medien' && req.method === 'GET') {
+      const ordner = join(innerhalb(AKTEN, q('akte') ?? ''), BEWEIS_ORDNER);
+      const liste = [];
+      for (const e of await readdir(ordner, { withFileTypes: true }).catch(() => [])) {
+        if (!e.isFile() || !MEDIEN_TYPEN[extname(e.name).toLowerCase()]) continue;
+        const s = await stat(join(ordner, e.name)); liste.push({ datei: e.name, groesse: s.size, geaendert: s.mtimeMs });
+      }
+      return json(res, 200, liste.sort((x, y) => x.datei.localeCompare(y.datei, 'de')));
+    }
+    if (url.pathname === '/api/medium' && req.method === 'GET') {
+      const pfad = innerhalb(join(innerhalb(AKTEN, q('akte') ?? ''), BEWEIS_ORDNER), q('datei'));
+      const typ = MEDIEN_TYPEN[extname(pfad).toLowerCase()]; if (!typ) return json(res, 400, { fehler: 'keine Ton-, Video- oder Bilddatei' });
+      const s = await stat(pfad);
+      const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+      if (r) { // Vor- und Zurückspulen
+        let von = r[1] === '' ? Math.max(0, s.size - Number(r[2])) : Number(r[1]);
+        let bis = r[1] !== '' && r[2] !== '' ? Math.min(Number(r[2]), s.size - 1) : s.size - 1;
+        if (von > bis || von >= s.size) { res.writeHead(416, { 'Content-Range': `bytes */${s.size}` }); return res.end(); }
+        res.writeHead(206, { 'Content-Type': typ, 'Content-Length': bis - von + 1, 'Content-Range': `bytes ${von}-${bis}/${s.size}`, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' });
+        return createReadStream(pfad, { start: von, end: bis }).pipe(res);
+      }
+      res.writeHead(200, { 'Content-Type': typ, 'Content-Length': s.size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' });
+      return createReadStream(pfad).pipe(res);
+    }
+    if (url.pathname === '/api/medium' && req.method === 'POST') {
+      const ordner = join(innerhalb(AKTEN, q('akte') ?? ''), BEWEIS_ORDNER);
+      const name0 = sauberName(q('name')); if (!MEDIEN_TYPEN[extname(name0).toLowerCase()]) return json(res, 400, { fehler: 'Nur Ton-, Video- und Bilddateien' });
+      await mkdir(ordner, { recursive: true });
+      const name = await freierName(ordner, name0);
+      await pipeline(req, createWriteStream(join(ordner, name + '.teil')));
+      await rename(join(ordner, name + '.teil'), join(ordner, name));
+      return json(res, 200, { datei: name });
+    }
+    if (url.pathname === '/api/standbild' && req.method === 'POST') {
+      const ordner = innerhalb(AKTEN, q('akte') ?? '');
+      const jpeg = await koerper(req, 60 * 1024 * 1024);
+      const quelleName = sauberName(q('quelle')); const zeit = Number(q('zeit'));
+      const t = Number.isFinite(zeit) ? `${Math.floor(zeit / 60)}:${String(Math.floor(zeit % 60)).padStart(2, '0')}` : '';
+      const unterschrift = `Aus den Beweismitteln: ${quelleName}${t ? ', Stelle ' + t : ''} – aufgelegt am ${new Date().toLocaleString('de-DE')}`;
+      const name = await freierName(ordner, `${zeitstempel()} ${sauberName(q('name')) || 'Standbild'}.pdf`);
+      await writeFile(join(ordner, name), await bildAlsPdf(jpeg, unterschrift));
+      return json(res, 200, { datei: name });
+    }
+    if (url.pathname === '/api/nebeneinander' && req.method === 'POST') return json(res, 200, await legeNebeneinander(q('datei') ?? ''));
     // statische Dateien
     let pfad = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
     const datei = innerhalb(OEFFENTLICH, '.' + pfad);

@@ -13,13 +13,6 @@
     <select id="akte"></select>
   </label>
   <nav class="reiter" id="reiter" aria-label="Tische"></nav>
-  <div class="werkzeuge">
-    <button type="button" id="kleiner" title="Blätter kleiner">Kleiner</button>
-    <button type="button" id="groesser" title="Blätter größer">Größer</button>
-    <button type="button" id="mitnehmen" class="mitnehmen" title="Diese Akte fest auf alle Rechner holen (z. B. Laptop für den Gerichtstermin)">🧳 Mitnehmen</button>
-    <button type="button" id="farbe" title="Farbe des Tisches wählen">🎨 Farbe</button>
-    <button type="button" id="ordnen" title="Blätter wieder ordentlich nebeneinander legen">Ordnen</button>
-  </div>
 </header>
 
 <div class="farbwahl" id="farbwahl" hidden>
@@ -33,6 +26,39 @@
   <div class="hinweis" id="hinweis" hidden></div>
   <div class="eingang" id="eingang" hidden></div>
 </main>
+
+<!-- Beweismittel: Kassetten- und Videorekorder liegen auf dem Arbeitstisch -->
+<div class="geraete" id="geraete" hidden>
+  <button type="button" class="geraet" id="g-ton" title="Kassettenrekorder: Tonaufnahmen der Akte anhören">
+    <svg viewBox="0 0 64 40" aria-hidden="true"><rect x="2" y="4" width="60" height="34" rx="4" fill="#3b3b3f" stroke="#18181a" stroke-width="2"/><rect x="10" y="10" width="44" height="16" rx="3" fill="#d9d2c3"/><circle cx="22" cy="18" r="5" fill="#3b3b3f"/><circle cx="42" cy="18" r="5" fill="#3b3b3f"/><rect x="27" y="15" width="10" height="6" fill="#8a7b62"/><rect x="12" y="30" width="7" height="4" rx="1" fill="#c0392b"/><rect x="22" y="30" width="7" height="4" rx="1" fill="#888"/><rect x="32" y="30" width="7" height="4" rx="1" fill="#888"/><rect x="42" y="30" width="7" height="4" rx="1" fill="#888"/></svg>
+    <span>Ton</span>
+  </button>
+  <button type="button" class="geraet" id="g-video" title="Videorekorder: Videos und Bilder der Akte ansehen">
+    <svg viewBox="0 0 64 40" aria-hidden="true"><rect x="2" y="8" width="60" height="26" rx="3" fill="#2c2c30" stroke="#111" stroke-width="2"/><rect x="8" y="14" width="30" height="7" rx="1" fill="#111"/><rect x="44" y="14" width="13" height="5" rx="1" fill="#2ecc71"/><text x="45" y="18.5" font-size="4.5" fill="#063" font-family="monospace">12:00</text><circle cx="12" cy="28" r="2" fill="#c0392b"/><rect x="18" y="26" width="6" height="3" fill="#666"/><rect x="26" y="26" width="6" height="3" fill="#666"/><rect x="34" y="26" width="6" height="3" fill="#666"/></svg>
+    <span>Video &amp; Bild</span>
+  </button>
+</div>
+
+<!-- Werkzeugkiste: auf jeder Ebene da (Tisch, aufgeschlagen, Vollbild, ganz groß); Inhalt je nach Ebene -->
+<aside class="kiste" id="kiste" aria-label="Werkzeugkiste">
+  <div class="kiste-griff" id="kiste-griff" title="Werkzeugkiste – hier anfassen und ziehen zum Verschieben"></div>
+  <div class="kiste-titel" id="kiste-titel">Werkzeugkiste</div>
+  <div class="kiste-inhalt" id="kiste-inhalt"></div>
+  <div class="kiste-fuss" id="kiste-fuss">
+    <label id="herkunft-feld">Von
+      <select id="herkunft">
+        <option value="eigen">mir (grün)</option>
+        <option value="gegner">der Gegenseite (blau)</option>
+        <option value="gericht">dem Gericht (rot)</option>
+      </select>
+    </label>
+    <label id="zuordnung-feld">Liegt auf
+      <select id="zuordnung"></select>
+    </label>
+    <button type="button" id="zerlegen" class="kw-klein" hidden>In Schriftsätze und Anlagen zerlegen</button>
+  </div>
+</aside>
+<div class="kiste-pop" id="kiste-pop" hidden></div>
 
 <button type="button" class="block" id="block" hidden title="Anklicken zum Aufschlagen und Schreiben">
   <span class="block-spirale"></span>
@@ -53,6 +79,8 @@
       <button type="button" data-befehl="insertUnorderedList" title="Aufzählung mit Punkten">• Liste</button>
       <button type="button" data-befehl="insertOrderedList" title="Nummerierte Aufzählung">1. Liste</button>
       <button type="button" data-befehl="uhrzeit" title="Aktuelle Uhrzeit an der Schreibstelle einfügen">🕑 Uhrzeit</button>
+      <button type="button" data-befehl="zeitmarke" id="ms-zeitmarke" hidden title="Stelle der laufenden Aufnahme einfügen – später anklicken springt dorthin">⏱ Stelle der Aufnahme</button>
+      <button type="button" data-befehl="einlegen" title="Diese Notiz als eigenes Blatt auf den Arbeitstisch legen (Einlegeblatt)">📄 Als Blatt auf den Tisch</button>
       <button type="button" data-befehl="drucken" title="Drucken oder als PDF speichern">Drucken</button>
       <button type="button" id="ms-zu" class="haupt">Zuklappen</button>
     </div>
@@ -60,6 +88,16 @@
   <div class="ms-mitte"><div class="ms-papier" id="ms-papier" contenteditable="true" spellcheck="true"></div></div>
   <div class="ms-fuss" id="ms-fuss">Wird bei jeder Eingabe gespeichert.</div>
 </section>
+
+<!-- Umschalter Lesen/Schreiben (sichtbar, wenn ein Dokument und der Schreibblock zugleich offen sind) -->
+<div class="umschalter" id="umschalter" hidden>
+  <button type="button" data-a="lesen" title="Nur lesen – der Schreibblock bleibt offen im Hintergrund">📖 Nur lesen</button>
+  <button type="button" data-a="lesen-gross" title="Lesen groß, Schreiben klein">📖 Lesen groß</button>
+  <button type="button" data-a="halb" title="Halb und halb">½ Halb/halb</button>
+  <button type="button" data-a="schreiben-gross" title="Schreiben groß, Lesen klein">✍ Schreiben groß</button>
+  <button type="button" data-a="schreiben" title="Nur schreiben – das Dokument bleibt offen im Hintergrund">✍ Nur schreiben</button>
+</div>
+<div class="trenner-linie" id="trenner-linie" hidden title="Mit der Maus ziehen: Platz für Lesen und Schreiben verteilen"></div>
 
 <div class="ablage" id="ablage" hidden><div>PDF hier loslassen – die Akte wird eingelesen</div></div>
 <div class="arbeitet" id="arbeitet" hidden><div id="arbeitet-text">Einen Moment …</div></div>
@@ -71,47 +109,19 @@
       <div class="d" id="leser-datei"></div>
     </div>
   </div>
-  <div class="leser-mitte">
+  <div class="leser-mitte" id="leser-mitte">
     <button type="button" class="blaettern" id="zurueck" title="Vorige Seite">‹</button>
-    <div class="seite-rahmen" id="seite-rahmen" title="Anklicken zum Zuklappen">
-      <canvas id="seite"></canvas>
-      <div class="ebene" id="ebene"></div>
-      <div class="lz-reihe gross" id="lz-gross"></div>
-    </div>
+    <div class="einzel" id="einzel"></div>
     <button type="button" class="blaettern" id="vor" title="Nächste Seite">›</button>
-    <aside class="kiste" id="kiste" aria-label="Werkzeugkiste">
-      <div class="kiste-griff"></div>
-      <div class="kiste-titel">Werkzeugkiste</div>
-      <button type="button" id="m-lupe" class="kw modus" title="Lupe an/aus – mit der Maus über den Text fahren">🔍 Lupe</button>
-      <button type="button" id="m-mark" class="kw modus" title="Textmarker an/aus – mit gedrückter Maustaste über die Zeile ziehen">🖍 Markieren</button>
-      <span id="mark-farben" class="lz-farben kw-farben" hidden></span>
-      <button type="button" id="m-notiz" class="kw modus" title="Haftnotiz anbringen – danach auf die Stelle klicken">📌 Haftnotiz</button>
-      <div class="kw kw-lz" title="Farbe anklicken: Lesezeichen auf diese Seite">
-        <div>🔖 Lesezeichen</div>
-        <span id="lz-farben" class="lz-farben kw-farben"></span>
-        <button type="button" id="lz-weg" class="kw-klein" hidden>Lesezeichen entfernen</button>
-      </div>
-      <button type="button" id="k-vollbild" class="kw" title="Größer lesen">⛶ Vollbild</button>
-      <button type="button" id="zuklappen" class="kw haupt" title="Dokument zuklappen – zurück auf den Tisch">Zuklappen</button>
-      <div class="kiste-fuss">
-        <label id="herkunft-feld">Von
-          <select id="herkunft">
-            <option value="eigen">mir (grün)</option>
-            <option value="gegner">der Gegenseite (blau)</option>
-            <option value="gericht">dem Gericht (rot)</option>
-          </select>
-        </label>
-        <label>Liegt auf
-          <select id="zuordnung"></select>
-        </label>
-        <button type="button" id="zerlegen" class="kw-klein" hidden>In Schriftsätze und Anlagen zerlegen</button>
-      </div>
-    </aside>
   </div>
-  <div class="leser-fuss">
-    Seite <input id="seitennr" type="number" min="1" value="1"> von <span id="seitenzahl">1</span>
+  <div class="rolle" id="rolle" hidden></div>
+  <div class="leser-fuss" id="leser-fuss">
+    <span id="fuss-seite">Seite <input id="seitennr" type="number" min="1" value="1"> von <span id="seitenzahl">1</span></span>
+    <span id="fuss-blatt"></span>
   </div>
 </section>
+
+<div class="medien" id="medien" hidden></div>
 
 <div class="lupe" id="lupe" hidden><canvas id="lupe-bild"></canvas><div class="lupe-stufe" id="lupe-stufe"></div></div>
 <div class="pop" id="pop" hidden>
