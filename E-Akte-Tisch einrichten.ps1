@@ -19,23 +19,52 @@ $hinter = @"
 `$od = if (`$env:OneDriveCommercial) { `$env:OneDriveCommercial } else { `$env:OneDrive }
 `$quelle = Join-Path `$od 'A Claude\Apps\E-Akte-Tisch\app'
 `$laeuft = Get-NetTCPConnection -LocalPort 4811 -State Listen -ErrorAction SilentlyContinue
-if (Test-Path "`$quelle\server.mjs") {
-  `$neuer = Get-ChildItem `$quelle -Recurse -File -ErrorAction SilentlyContinue | Where-Object { `$_.FullName -notmatch '\\werkzeuge\\' } |
-    Where-Object { `$z = `$_.FullName.Replace(`$quelle, "`$ziel\app"); -not (Test-Path `$z) -or (Get-Item `$z).LastWriteTime -lt `$_.LastWriteTime }
-  if (`$neuer) {
-    robocopy `$quelle "`$ziel\app" /E /XO /XD werkzeuge /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-    if (`$laeuft) { Stop-Process -Id `$laeuft[0].OwningProcess -Force; `$laeuft = `$null; Start-Sleep 1 }
+# Neuere Programmteile holen – ein Fehler dabei darf den Start nie verhindern (13.12.2026).
+try {
+  if (Test-Path "`$quelle\server.mjs") {
+    `$neuer = Get-ChildItem `$quelle -Recurse -File -ErrorAction SilentlyContinue | Where-Object { `$_.FullName -notmatch '\\werkzeuge\\' } |
+      Where-Object { `$z = `$_.FullName.Replace(`$quelle, "`$ziel\app"); -not (Test-Path `$z) -or (Get-Item `$z).LastWriteTime -lt `$_.LastWriteTime }
+    if (`$neuer) {
+      # Höchstens 90 s: hängt OneDrive (Datei nicht heruntergeladen), bleibt die alte Fassung (Anlass K-P, 13.12.2026).
+      `$rc = Start-Process -PassThru -WindowStyle Hidden -FilePath robocopy.exe ``
+        -ArgumentList ('"' + `$quelle + '" "' + `$ziel + '\app" /E /XO /XD werkzeuge laufzeit /R:1 /W:1 /NFL /NDL /NJH /NJS /NP')
+      if (`$rc.WaitForExit(90000)) {
+        if (`$laeuft) { Stop-Process -Id `$laeuft[0].OwningProcess -Force; `$laeuft = `$null; Start-Sleep 1 }
+      } else { Stop-Process -Id `$rc.Id -Force -ErrorAction SilentlyContinue }
+    }
   }
-}
+} catch { }
 if (-not `$laeuft) {
-  Start-Process -WindowStyle Hidden -FilePath "`$ziel\app\laufzeit\node.exe" -ArgumentList 'server.mjs' -WorkingDirectory "`$ziel\app"
+  # Ausgabe des Servers (Start und Fehlermeldungen) nach start.log – bleibt auf diesem Rechner.
+  Start-Process -WindowStyle Hidden -FilePath "`$env:SystemRoot\System32\cmd.exe" -WorkingDirectory "`$ziel\app" ``
+    -ArgumentList ('/c ""' + `$ziel + '\app\laufzeit\node.exe" server.mjs > "' + `$ziel + '\start.log" 2>&1"')
   Start-Sleep 2
 }
 "@
 [IO.File]::WriteAllText("$ziel\im-hintergrund-starten.ps1", $hinter, (New-Object Text.UTF8Encoding $true))
 
-# 3. Startdatei für die Verknüpfung
-$cmd = "@echo off`r`npowershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ziel\im-hintergrund-starten.ps1`"`r`nstart `"`" msedge --app=http://127.0.0.1:4811/?neu=%RANDOM%%RANDOM%`r`n"
+# 3. Öffnen für die Verknüpfung: startet den Tisch, wartet höchstens 40 s und öffnet Edge.
+#    Klappt der Start nicht, kommt eine Meldung statt „gar nichts“ (Anlass: K-P, 13.12.2026).
+$oeffnen = @"
+`$ziel = '$ziel'
+`$p = Start-Process -PassThru -WindowStyle Hidden -FilePath "`$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" ``
+  -ArgumentList ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + `$ziel + '\im-hintergrund-starten.ps1"')
+`$anfang = Get-Date; `$bis = `$anfang.AddSeconds(40); `$da = `$false
+while ((Get-Date) -lt `$bis) {
+  # Läuft der Tisch schon, nach spätestens 8 s öffnen, auch wenn das Holen neuer Teile noch dauert (Seite lädt danach von selbst neu).
+  `$frei = `$p.HasExited -or ((Get-Date) - `$anfang).TotalSeconds -gt 8
+  if (`$frei -and (Get-NetTCPConnection -LocalPort 4811 -State Listen -ErrorAction SilentlyContinue)) { `$da = `$true; break }
+  Start-Sleep -Milliseconds 500
+}
+if (-not `$da -and (Get-NetTCPConnection -LocalPort 4811 -State Listen -ErrorAction SilentlyContinue)) { `$da = `$true }
+if (`$da) { Start-Process msedge "--app=http://127.0.0.1:4811/?neu=`$(Get-Random)" }
+else {
+  Add-Type -AssemblyName PresentationFramework
+  [System.Windows.MessageBox]::Show("Der E-Akte-Tisch ist nicht angesprungen.``n``nBitte im OneDrive-Ordner 'A Claude > Apps > E-Akte-Tisch' die Datei 'E-Akte-Tisch reparieren' doppelt anklicken.", 'E-Akte-Tisch') | Out-Null
+}
+"@
+[IO.File]::WriteAllText("$ziel\oeffnen.ps1", $oeffnen, (New-Object Text.UTF8Encoding $true))
+$cmd = "@echo off`r`npowershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ziel\oeffnen.ps1`"`r`n"
 [IO.File]::WriteAllText("$ziel\E-Akte-Tisch starten.cmd", $cmd, [Text.Encoding]::ASCII)
 
 # 4. Verknüpfungen: Windows-Oberfläche und Autostart
