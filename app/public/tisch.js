@@ -306,7 +306,8 @@ async function zeigeSeite(n) {
   const seite = await pdf.getPage(leserSeite);
   const v1 = seite.getViewport({ scale: 1 });
   const mitte = document.querySelector('.leser-mitte');
-  const scale = Math.min((mitte.clientHeight - 16) / v1.height, (mitte.clientWidth - 220) / v1.width);
+  const kiste = $('kiste').offsetWidth + 22; // Werkzeugkiste rechts daneben
+  const scale = Math.min((mitte.clientHeight - 16) / v1.height, (mitte.clientWidth - 220 - kiste) / v1.width);
   const v = seite.getViewport({ scale: scale * devicePixelRatio });
   const c = $('seite');
   if (leserRender) { leserRender.cancel(); leserRender = null; }
@@ -340,7 +341,7 @@ function zeichneEbene() {
   for (const n of (s.notizen ?? []).filter((n) => n.seite === leserSeite)) {
     const el = document.createElement('div'); el.className = 'notiz'; el.textContent = '✎';
     el.style.left = prozent(n.x); el.style.top = prozent(n.y);
-    el.title = n.text || 'Notiz';
+    el.title = n.text || 'Haftnotiz';
     el.onclick = (e) => { e.stopPropagation(); oeffneNotiz(n, el); };
     el.onpointerdown = (e) => e.stopPropagation();
     ebene.append(el);
@@ -395,7 +396,7 @@ let popZiel = null;
 function zeigePop(anker, notiz, beimLoeschen) {
   const pop = $('pop');
   pop.classList.toggle('nur-loeschen', !notiz);
-  $('pop-loeschen').textContent = notiz ? 'Notiz löschen' : 'Markierung entfernen';
+  $('pop-loeschen').textContent = notiz ? 'Haftnotiz löschen' : 'Markierung entfernen';
   pop.hidden = false;
   const r = anker.getBoundingClientRect();
   const breite = pop.offsetWidth, hoehe = pop.offsetHeight;
@@ -572,6 +573,7 @@ $('kleiner').onclick = () => { z().groesse = Math.max(0.5, +(groesse() - 0.2).to
 $('groesser').onclick = () => { z().groesse = Math.min(2.4, +(groesse() + 0.2).toFixed(1)); speichern(); zeichneTisch(); };
 $('ordnen').onclick = () => { legeAus(blaetterAufTisch(), false); speichern(); zeichneTisch(); };
 $('zuklappen').onclick = zuklappen;
+$('k-vollbild').disabled = true; $('k-vollbild').title = 'Kommt als Nächstes (Stufe 2)';
 $('seite-rahmen').onclick = (e) => {
   if (e.target.closest('.lz, .markierung, .notiz')) return;
   if (popZiel) { schliessePop(); return; }

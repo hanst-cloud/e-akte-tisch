@@ -225,3 +225,29 @@ button.bm-wahl:hover { background: #fdf3a7; }
 .eingang button.haupt { background: #f1c40f; border-color: #c9a20a; font-weight: 700; }
 .neu-marke { position: absolute; top: 6px; right: 6px; z-index: 3; background: #e74c3c; color: #fff; font: 700 12px/1 sans-serif;
   padding: 4px 6px; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+
+/* Werkzeugkiste rechts neben dem aufgeschlagenen Dokument (13.12.2026, Wunsch Hans) – auffällig wie der Schreibblock */
+.kiste { position: relative; align-self: flex-start; margin-top: 18px; width: 196px; flex: none; padding: 26px 12px 12px;
+  background: linear-gradient(#d0452f, #b23524); border-radius: 10px; color: #fff; display: flex; flex-direction: column; gap: 7px;
+  box-shadow: 3px 8px 20px rgba(0,0,0,.55), inset 0 2px 0 rgba(255,255,255,.25), inset 0 -3px 0 rgba(0,0,0,.2); }
+.kiste-griff { position: absolute; top: -14px; left: 50%; width: 76px; height: 22px; margin-left: -38px;
+  border: 5px solid #7c2216; border-bottom: 0; border-radius: 12px 12px 0 0; }
+.kiste-titel { position: absolute; top: 6px; left: 0; right: 0; text-align: center; font-size: 11px; letter-spacing: 1.5px;
+  text-transform: uppercase; opacity: .85; font-weight: 700; }
+.kiste .kw { display: block; width: 100%; text-align: left; padding: 8px 11px; border-radius: 7px; border: 0; background: #fff8ee;
+  color: #3a1d14; font-size: 15px; font-weight: 600; cursor: pointer; box-shadow: 0 2px 0 rgba(0,0,0,.25); }
+.kiste button.kw:hover { background: #fff; transform: translateY(-1px); }
+.kiste .kw.modus.an { background: #f1c40f; color: #1d1d1f; outline: 3px solid #fff; }
+.kiste .kw.haupt { background: #f1c40f; color: #1d1d1f; text-align: center; font-weight: 700; margin-top: 4px; }
+.kiste .kw:disabled { opacity: .55; cursor: default; transform: none; }
+.kiste .kw-lz { cursor: default; }
+.kiste .kw-farben { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+.kiste .kw-farben button { width: 24px; height: 24px; border-radius: 50%; padding: 0; border: 2px solid rgba(0,0,0,.25); cursor: pointer; }
+.kiste #mark-farben { margin: -2px 0 2px 6px; }
+.kiste #mark-farben button { border-radius: 4px; width: 26px; border-color: rgba(255,255,255,.8); }
+.kiste #mark-farben button.an { outline: 3px solid #fff; }
+.kiste .kw-klein { margin-top: 6px; font-size: 12.5px; padding: 3px 8px; border-radius: 5px; border: 1px solid #b9a37a; background: #fff; cursor: pointer; }
+.kiste-fuss { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.3); display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.kiste-fuss label { display: flex; flex-direction: column; gap: 2px; opacity: .95; }
+.kiste-fuss select { width: 100%; font-size: 12px; padding: 3px 4px; border-radius: 5px; border: 0; background: #fff8ee; color: #3a1d14; }
+.kiste #mark-farben[hidden] { display: none !important; }
