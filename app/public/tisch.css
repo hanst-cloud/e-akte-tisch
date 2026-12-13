@@ -537,3 +537,49 @@ body.weg-modus .blatt .papier:hover::after { content: "⤵ Unwichtig"; position:
 .kw { position: relative; }
 .kw-zahl { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #e2a60a; color: #1d1d1f;
   font: 700 11px/18px "Segoe UI", sans-serif; text-align: center; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+
+/* ---------- Relation (relationstechnische Synapse): Relationstabelle zur Akte ---------- */
+.relation { padding: 18px 22px 60px; color: #f3ece4; }
+.rel-kopf h2 { margin: 2px 0 6px; font-size: 22px; color: #fff; }
+.rel-kopf .rel-unter { font-size: 14px; font-weight: 400; opacity: .7; }
+.rel-rubrum { display: inline-block; min-width: 260px; margin: 2px 0 8px; padding: 5px 9px; background: #fffdf3; color: #2b2418;
+  border-radius: 6px; font-weight: 600; }
+.rel-rubrum:empty::before { content: attr(data-ph); opacity: .5; font-weight: 400; }
+.rel-hilfe { max-width: 900px; margin: 0 0 14px; font-size: 13px; line-height: 1.5; opacity: .85; }
+.rel-hilfe b { color: #fff; }
+.rel-leer { background: rgba(255,255,255,.07); border: 1px dashed rgba(255,255,255,.3); border-radius: 10px; padding: 24px; max-width: 640px; }
+.rel-leer p { margin: 0 0 14px; font-size: 16px; }
+.rel-neu, .rel-claude { padding: 8px 14px; margin: 0 8px 8px 0; border: 0; border-radius: 7px; cursor: pointer; font-size: 14px; font-weight: 600; }
+.rel-neu { background: #f1c40f; color: #1d1d1f; }
+.rel-claude { background: #4a6fa5; color: #fff; }
+.rel-neu:hover { background: #f4d03f; } .rel-claude:hover { background: #5a82bd; }
+.rel-tab { width: 100%; border-collapse: collapse; background: #fffdf3; color: #2b2418; border-radius: 8px; overflow: hidden;
+  box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+.rel-tab th { background: #e9e0c7; text-align: left; padding: 8px 10px; font-size: 13px; border: 1px solid #d8cda9; }
+.rel-tab td { padding: 6px 8px; vertical-align: top; border: 1px solid #e3d9bd; }
+.rel-tab .c-nr { width: 34px; text-align: center; font-weight: 700; color: #7a6a44; }
+.rel-tab .c-thema { width: 13%; }
+.rel-tab .c-wuerd { width: 15%; }
+.rel-tab .c-akt { width: 30px; white-space: nowrap; text-align: center; }
+.rel-tab tbody tr:nth-child(even) td { background: #fbf7e8; }
+.rel-ed { min-height: 1.4em; padding: 3px 4px; border-radius: 4px; font-size: 13.5px; line-height: 1.45; outline: none; white-space: pre-wrap; }
+.rel-ed:focus { background: #fffbe0; box-shadow: inset 0 0 0 2px #f1c40f; }
+.rel-ed:empty::before { content: attr(data-ph); opacity: .45; }
+.rel-vortrag.von-klaeger { box-shadow: inset 4px 0 0 #27ae6066; }
+.rel-vortrag.von-beklagter { box-shadow: inset 4px 0 0 #2e86de66; }
+.rel-vortrag.von-beweis { box-shadow: inset 4px 0 0 #9b59b666; }
+.rel-fund { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.rel-chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 5px; border: 1px solid #c9bd94; border-radius: 10px;
+  background: #fff; color: #2b2418; font-size: 11.5px; cursor: pointer; }
+.rel-chip:hover { background: #fdf3a7; }
+.rel-chip.fehlt { opacity: .5; text-decoration: line-through; }
+.rel-chip-s { color: #7a6a44; font-weight: 600; }
+.rel-chip-x { margin-left: 2px; color: #b03a2e; font-weight: 700; }
+.rel-chip-x:hover { color: #e74c3c; }
+.rel-fund-plus { padding: 1px 6px; border: 1px dashed #c0b488; border-radius: 10px; background: transparent; color: #7a6a44; font-size: 11.5px; cursor: pointer; }
+.rel-fund-plus:hover { background: #f4eccf; }
+.rel-status { width: 100%; margin-bottom: 5px; padding: 3px 5px; border: 1px solid #c9bd94; border-radius: 5px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.rel-mini { width: 22px; height: 22px; margin: 1px; padding: 0; border: 1px solid #d8cda9; border-radius: 4px; background: #fff; cursor: pointer; font-size: 13px; line-height: 1; }
+.rel-mini:hover { background: #f4eccf; }
+.rel-weg { color: #b03a2e; } .rel-weg:hover { background: #fadbd8; }
+.rel-fuss { margin-top: 12px; }

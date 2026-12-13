@@ -8,7 +8,7 @@ import { join, resolve, relative, extname, dirname, basename, sep } from 'node:p
 import { fileURLToPath } from 'node:url';
 import { liesGliederung, zerlege, liesText, liesTextPositionen } from './pdfwerk.mjs';
 import { zerlegeInAkte, seitenMerkmale, vorschlagSegmente } from './zerlege-seiten.mjs';
-import { wendeBefehleAn } from './claude-befehle.mjs';
+import { wendeBefehleAn, setzeRelation } from './claude-befehle.mjs';
 import { terminAus } from './termin.mjs';
 import { ordneAkte } from './ordnen.mjs';
 import { kopfAus, schriftsatzDocx } from './schriftsatz.mjs';
@@ -360,6 +360,13 @@ const server = http.createServer(async (req, res) => {
       const b = JSON.parse((await koerper(req, 2 * 1024 * 1024)).toString('utf8'));
       const aktionen = Array.isArray(b) ? b : (b.aktionen ?? []);
       const r = await wendeBefehleAn(ordner, aktionen);
+      return json(res, 200, { ok: true, ...r });
+    }
+    if (url.pathname === '/api/claude/relation' && req.method === 'POST') {
+      // Relationstabelle (Punkt 4) füllen: {rubrum?, zeilen:[…], ersetzen?} – Hans bearbeitet sie danach am Tisch
+      const ordner = innerhalb(AKTEN, q('akte') ?? '');
+      const b = JSON.parse((await koerper(req, 2 * 1024 * 1024)).toString('utf8'));
+      const r = await setzeRelation(ordner, b);
       return json(res, 200, { ok: true, ...r });
     }
     if (url.pathname === '/api/eingang' && req.method === 'GET') return json(res, 200, { offen: await eingangListe(), erledigt: eingangErledigt });

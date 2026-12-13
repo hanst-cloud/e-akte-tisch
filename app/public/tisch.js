@@ -22,6 +22,7 @@ let haftFarbe = FARBEN[2];   // Farbe der nächsten Haftnotiz
 let wegModus = false;        // Tisch: Blätter anklicken = auf die Ebene „Unwichtig“ legen
 const TEPPICH = 'teppich';   // Ebene „Unwichtig“ (früher „Unter dem Teppich“, dann „Müll“): weggelegt, nicht gelöscht
 const EXZERPT = 'exzerpt';
+const RELATION = 'relation'; // Ebene „Relation“ (relationstechnische Synapse): Relationstabelle zur Akte
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const deDatum = (iso) => (iso ? iso.split('-').reverse().join('.') : '');
 const neueId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -72,6 +73,7 @@ const SYM = {
   unwichtig: '<path d="M4 13v6h16v-6"/><path d="M12 3v11"/><path d="M8 10l4 4 4-4"/>',
   schreiben: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/><path d="M14 20h6"/>',
   claude: '<path d="M4 5h16v11H9l-4 4z"/><path d="M8 9h8M8 12h5"/>',
+  relation: '<path d="M12 3v16"/><path d="M5 7h14"/><path d="M5 7l-2 6a3 3 0 0 0 6 0z"/><path d="M19 7l-2 6a3 3 0 0 0 6 0z"/><path d="M8 21h8"/>',
 };
 const ikon = (n) => `<svg viewBox="0 0 24 24" class="ik" aria-hidden="true">${SYM[n] ?? ''}</svg>`;
 
@@ -120,7 +122,7 @@ async function oeffneAkte(id) {
   akte = await (await fetch(`/api/akte?id=${encodeURIComponent(id)}`)).json();
   localStorage.setItem('akte', id);
   const at = z().aktiverTisch;
-  aktiverTisch = at && (at === 'haupt' || at === TEPPICH || at === EXZERPT || akte.dokumente.some((d) => d.datei === at)) ? at : 'haupt';
+  aktiverTisch = at && (at === 'haupt' || at === TEPPICH || at === EXZERPT || at === RELATION || akte.dokumente.some((d) => d.datei === at)) ? at : 'haupt';
   z().offeneTische = (z().offeneTische ?? []).filter((t) => akte.dokumente.some((d) => d.datei === t));
   zeichneReiter(); zeichneTisch(); pruefeEingang(); zeigeMitnehmenKnopf(); $('mitnehmen-info').hidden = true;
 }
@@ -151,6 +153,9 @@ function zeichneReiter() {
   const nE = exzerpt().filter((x) => dokument(x.datei)).length;
   knopf(`📑 Exzerpt${nE ? ' (' + nE + ')' : ''}`, EXZERPT, false, 'exzerpt-reiter',
     'Ausgewählte Seiten aus der Akte (im Dokument: Werkzeugkiste „Ins Exzerpt“). Jede Seite trägt einen Stempel mit Dokument und Seite.');
+  const nR = (z().relation?.zeilen ?? []).length;
+  knopf(`⚖ Relation${nR ? ' (' + nR + ')' : ''}`, RELATION, false, 'relation-reiter',
+    'Relationstabelle (relationstechnische Synapse): streitiger Vortrag Kläger ↔ Beklagter, Beweis, rechtliche Würdigung – mit Fundstellen, die auf den Tisch zeigen.');
   const nM = akte.dokumente.filter(unterTeppich).length + einlagen().filter((e) => e.teppich).length;
   knopf(`⤵ Unwichtig${nM ? ' (' + nM + ')' : ''}`, TEPPICH, false, 'teppich-reiter',
     'Weggelegte, unwichtige Blätter liegen hier – nichts ist gelöscht. Zurückholen: ↩ am Blatt oder Blatt auf „Arbeitstisch“ ziehen.');
@@ -158,6 +163,7 @@ function zeichneReiter() {
 /** Blatt auf einen anderen Tisch legen: 'haupt', TEPPICH (Müll), EXZERPT (oben liegende Seite) oder Schriftsatz (dann Anlage) */
 async function verlegeBlatt(datei, ziel) {
   const s = dz(datei), d = dokument(datei);
+  if (ziel === RELATION) return; // auf die Relation zieht man keine Blätter – Fundstellen setzt man in der Tabelle
   if (ziel === EXZERPT) { legeInsExzerpt(datei, [s.seite ?? 1]); return; }
   if (ziel === TEPPICH) { if (s.teppich) return; s.teppich = true; }
   else {
@@ -184,7 +190,7 @@ async function holeAusDemMuell(datei) {
 function wechsleTisch(id) {
   if (wegModus && id !== aktiverTisch) beendeWegModus();
   aktiverTisch = id; z().aktiverTisch = id;
-  if (id !== 'haupt' && id !== TEPPICH && id !== EXZERPT && !(z().offeneTische ??= []).includes(id)) z().offeneTische.push(id);
+  if (id !== 'haupt' && id !== TEPPICH && id !== EXZERPT && id !== RELATION && !(z().offeneTische ??= []).includes(id)) z().offeneTische.push(id);
   speichern(); zeichneReiter(); zeichneTisch(); $('tisch').scrollTo(0, 0);
 }
 function schliesseTisch(id) {
@@ -201,6 +207,7 @@ function kartenAufTisch() {
   const dok = (d) => ({ art: 'dok', d, s: dz(d.datei) });
   const ein = (e) => ({ art: 'ein', e, s: e });
   if (aktiverTisch === TEPPICH) return [...akte.dokumente.filter(unterTeppich).map(dok), ...einlagen().filter((e) => e.teppich).map(ein)];
+  if (aktiverTisch === RELATION) return [];
   if (aktiverTisch === EXZERPT) return exzerpt().filter((x) => dokument(x.datei)).map((x) => ({ art: 'exz', x, s: x }));
   if (aktiverTisch === 'haupt') return [...akte.dokumente.filter((d) => d.art !== 'anlage' && !unterTeppich(d)).map(dok),
     ...einlagen().filter((e) => !e.teppich && !e.in && !e.entwurf).map(ein)];
@@ -222,6 +229,12 @@ function legeAus(karten, nurFehlende) {
 function zeichneTisch() {
   const platte = $('platte'); platte.innerHTML = '';
   if (!akte) return;
+  if (aktiverTisch === RELATION) {
+    $('geraete').hidden = true; $('block').hidden = true; $('kiste').hidden = true; zeigeHinweis('');
+    platte.style.width = ''; platte.style.height = '';
+    zeichneRelation(platte);
+    return;
+  }
   const karten = kartenAufTisch();
   zeigeHinweis(karten.length ? '' : aktiverTisch === 'haupt' ? 'Diese Akte ist leer.'
     : aktiverTisch === TEPPICH ? 'Hier liegt noch nichts.<br><br>Unwichtiges weglegen: Werkzeugkiste „Unwichtig“, dann die Blätter anklicken – oder ein Blatt auf diesen Reiter ziehen. Nichts wird gelöscht – mit ↩ holen Sie es zurück.'
@@ -1246,6 +1259,154 @@ function zeigeKistePop(html) {
 }
 function schliesseKistePop() { $('kiste-pop').hidden = true; }
 
+// ---------- Relation (relationstechnische Synapse) ----------
+// Relationstabelle zur Akte: streitiger Vortrag Kläger ↔ Beklagter, Beweis, rechtliche Würdigung.
+// „Synapse“ = jede Zelle kann Fundstellen tragen (Dokument + Seite); Anklicken springt zur Stelle auf dem Tisch.
+const REL_STATUS = [
+  ['offen', 'offen', ''],
+  ['unstreitig', 'unstreitig', '#9aa5b1'],
+  ['schluessig', 'schlüssig', '#27ae60'],
+  ['bestritten', 'bestritten – Beweis nötig', '#f1c40f'],
+  ['unerheblich', 'unerheblich', '#2e86de'],
+  ['unschluessig', 'unschlüssig', '#d64541'],
+];
+const relStatus = (k) => REL_STATUS.find((s) => s[0] === k) ?? REL_STATUS[0];
+const rel = () => (z().relation ??= { zeilen: [] });
+function relSpeichern() { speichern(); zeichneReiter(); }
+function neueRelZeile() {
+  return { id: neueId(), thema: '', klaeger: { text: '', fund: [] }, beklagter: { text: '', fund: [] }, beweis: { text: '', fund: [] }, wuerdigung: { text: '', status: 'offen' } };
+}
+async function relAuftrag() {
+  const text = 'Relationstabelle (relationstechnische Synapse) aus den Schriftsätzen dieser Akte erstellen: streitige Punkte, Klägervortrag gegenüber Beklagtenvortrag, Beweisangebote und rechtliche Würdigung – jeweils mit Fundstellen (Dokument und Seite).';
+  try {
+    await fetch('/api/auftrag', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, akte: akte.id }) });
+    zeigeMeldung('Auftrag an Claude gelegt: Relation aus den Schriftsätzen erstellen. Die Zeilen erscheinen hier, sobald eine Claude-Sitzung ihn abgearbeitet hat.');
+    markiereClaudeKnopf();
+  } catch { zeigeMeldung('Der Auftrag konnte nicht abgelegt werden.'); }
+}
+function zeichneRelation(platte) {
+  const r = rel();
+  const wrap = document.createElement('div'); wrap.className = 'relation';
+  const kopf = document.createElement('div'); kopf.className = 'rel-kopf';
+  kopf.innerHTML = `<h2>⚖ Relationstabelle <span class="rel-unter">relationstechnische Synapse</span></h2>
+    <div class="rel-rubrum" contenteditable="true" data-ph="Kurzrubrum – z. B. „Kläger ./. Beklagter“"></div>
+    <p class="rel-hilfe">Streitiger Vortrag <b>Kläger</b> ↔ <b>Beklagter</b>, Beweisangebot und rechtliche Würdigung. Jede Zelle kann <b>Fundstellen</b> tragen (↪ Dokument/Seite) – anklicken springt zur Stelle auf dem Tisch. Von Hand ausfüllen oder von Claude erstellen lassen.</p>`;
+  wrap.append(kopf);
+  const rub = kopf.querySelector('.rel-rubrum'); rub.textContent = r.rubrum || '';
+  rub.addEventListener('blur', () => { r.rubrum = rub.textContent.trim(); relSpeichern(); });
+
+  if (!r.zeilen.length) {
+    const leer = document.createElement('div'); leer.className = 'rel-leer';
+    leer.innerHTML = `<p>Die Relationstabelle ist noch leer.</p>`;
+    const b1 = document.createElement('button'); b1.type = 'button'; b1.className = 'rel-neu'; b1.textContent = '+ Erste Zeile';
+    b1.onclick = () => { r.zeilen.push(neueRelZeile()); relSpeichern(); zeichneTisch(); };
+    const b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'rel-claude'; b2.textContent = '⚖ Claude bitten, die Relation aus den Schriftsätzen zu erstellen';
+    b2.onclick = relAuftrag;
+    leer.append(b1, b2); wrap.append(leer); platte.append(wrap); return;
+  }
+
+  const tab = document.createElement('table'); tab.className = 'rel-tab';
+  tab.innerHTML = `<thead><tr>
+    <th class="c-nr">Nr</th><th class="c-thema">Streitpunkt</th>
+    <th>Klägervortrag</th><th>Beklagtenvortrag</th><th>Beweis</th>
+    <th class="c-wuerd">Würdigung</th><th class="c-akt" aria-label="Aktionen"></th></tr></thead>`;
+  const tb = document.createElement('tbody'); tab.append(tb);
+  r.zeilen.forEach((zl, i) => tb.append(relZeile(zl, i)));
+  wrap.append(tab);
+  const fuss = document.createElement('div'); fuss.className = 'rel-fuss';
+  const bn = document.createElement('button'); bn.type = 'button'; bn.className = 'rel-neu'; bn.textContent = '+ Zeile';
+  bn.onclick = () => { r.zeilen.push(neueRelZeile()); relSpeichern(); zeichneTisch(); };
+  const bc = document.createElement('button'); bc.type = 'button'; bc.className = 'rel-claude'; bc.textContent = '⚖ Claude: Relation ergänzen';
+  bc.onclick = relAuftrag;
+  fuss.append(bn, bc); wrap.append(fuss);
+  platte.append(wrap);
+}
+function relZeile(zl, i) {
+  const r = rel();
+  const tr = document.createElement('tr'); tr.dataset.id = zl.id;
+  const nr = document.createElement('td'); nr.className = 'c-nr'; nr.textContent = i + 1; tr.append(nr);
+  tr.append(relZelleText(zl, 'thema', 'c-thema', 'Thema des Streitpunkts'));
+  tr.append(relZelleVortrag(zl, 'klaeger'));
+  tr.append(relZelleVortrag(zl, 'beklagter'));
+  tr.append(relZelleVortrag(zl, 'beweis'));
+  tr.append(relZelleWuerdigung(zl));
+  const akt = document.createElement('td'); akt.className = 'c-akt';
+  const mach = (kl, t, f) => { const b = document.createElement('button'); b.type = 'button'; b.className = kl; b.title = t; b.textContent = f; return b; };
+  const hoch = mach('rel-mini', 'Nach oben', '↑'), runter = mach('rel-mini', 'Nach unten', '↓'), weg = mach('rel-mini rel-weg', 'Zeile löschen', '✕');
+  hoch.onclick = () => { if (i > 0) { [r.zeilen[i - 1], r.zeilen[i]] = [r.zeilen[i], r.zeilen[i - 1]]; relSpeichern(); zeichneTisch(); } };
+  runter.onclick = () => { if (i < r.zeilen.length - 1) { [r.zeilen[i + 1], r.zeilen[i]] = [r.zeilen[i], r.zeilen[i + 1]]; relSpeichern(); zeichneTisch(); } };
+  weg.onclick = () => { if (confirm('Diese Zeile aus der Relation löschen?')) { r.zeilen.splice(i, 1); relSpeichern(); zeichneTisch(); } };
+  akt.append(hoch, runter, weg); tr.append(akt);
+  return tr;
+}
+function relEd(get, set, ph) {
+  const d = document.createElement('div'); d.className = 'rel-ed'; d.contentEditable = 'true'; d.dataset.ph = ph || '';
+  d.textContent = get() || '';
+  d.addEventListener('blur', () => { set(d.textContent.trim()); relSpeichern(); });
+  return d;
+}
+function relZelleText(zl, feld, klasse, ph) {
+  const td = document.createElement('td'); if (klasse) td.className = klasse;
+  td.append(relEd(() => zl[feld], (v) => (zl[feld] = v), ph));
+  return td;
+}
+function relZelleVortrag(zl, feld) {
+  const td = document.createElement('td'); td.className = 'rel-vortrag von-' + feld;
+  const val = (zl[feld] ??= { text: '', fund: [] });
+  const ph = feld === 'klaeger' ? 'Behauptung des Klägers …' : feld === 'beklagter' ? 'Erwiderung / Bestreiten …' : 'Beweisangebot (Zeuge, Urkunde …)';
+  td.append(relEd(() => val.text, (v) => (val.text = v), ph));
+  td.append(relFundReihe(val));
+  return td;
+}
+function relZelleWuerdigung(zl) {
+  const td = document.createElement('td'); td.className = 'c-wuerd';
+  const w = (zl.wuerdigung ??= { text: '', status: 'offen' });
+  const sel = document.createElement('select'); sel.className = 'rel-status';
+  for (const [k, t] of REL_STATUS) sel.add(new Option(t, k));
+  sel.value = w.status || 'offen';
+  const faerbe = () => { const f = relStatus(sel.value)[2]; sel.style.background = f || '#fff'; sel.style.color = f ? '#fff' : '#333'; td.style.background = f ? f + '1f' : ''; };
+  faerbe();
+  sel.onchange = () => { w.status = sel.value; faerbe(); relSpeichern(); };
+  td.append(sel);
+  td.append(relEd(() => w.text, (v) => (w.text = v), 'Begründung …'));
+  return td;
+}
+function relFundReihe(val) {
+  const box = document.createElement('div'); box.className = 'rel-fund';
+  for (const f of (val.fund ?? [])) {
+    const d = dokument(f.datei);
+    const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'rel-chip' + (d ? '' : ' fehlt');
+    chip.title = d ? `Zur Fundstelle springen: ${d.titel}, Seite ${f.seite}` : 'Dieses Dokument liegt nicht mehr auf dem Tisch';
+    chip.innerHTML = `↪ <span class="rel-chip-t"></span><span class="rel-chip-s">S.${f.seite}</span><span class="rel-chip-x" title="Fundstelle entfernen">✕</span>`;
+    chip.querySelector('.rel-chip-t').textContent = (d?.titel ?? f.datei).slice(0, 24);
+    chip.querySelector('.rel-chip-x').onclick = (e) => { e.stopPropagation(); val.fund = (val.fund ?? []).filter((x) => x !== f); relSpeichern(); zeichneTisch(); };
+    chip.onclick = () => { if (d) oeffneLeser(d, f.seite); };
+    box.append(chip);
+  }
+  const plus = document.createElement('button'); plus.type = 'button'; plus.className = 'rel-fund-plus'; plus.textContent = '+ Fundstelle';
+  plus.onclick = () => relFundPicker(val);
+  box.append(plus);
+  return box;
+}
+function relFundPicker(val) {
+  const docs = akte.dokumente.filter((d) => !unterTeppich(d));
+  if (!docs.length) { zeigeMeldung('Diese Akte hat noch keine Dokumente, auf die eine Fundstelle zeigen könnte.'); return; }
+  const opts = docs.map((d) => `<option value="${esc(d.datei)}">${esc(d.titel)}${d.art === 'anlage' ? ' (Anlage)' : ''}</option>`).join('');
+  const p = $('kiste-pop');
+  p.innerHTML = `<button type="button" class="kp-zu" title="Schließen">✕</button><div class="kp-kopf">Fundstelle verknüpfen (Synapse)</div>
+    <div class="kp-zeile">Dokument <select id="rf-dok">${opts}</select></div>
+    <div class="kp-zeile">Seite <input id="rf-seite" type="number" min="1" value="1" style="width:5em"></div>
+    <button type="button" class="kp-haupt" id="rf-los">↪ Verknüpfen</button>`;
+  p.hidden = false;
+  p.style.left = Math.max(8, (innerWidth - p.offsetWidth) / 2) + 'px';
+  p.style.top = Math.max(62, (innerHeight - p.offsetHeight) / 2) + 'px';
+  p.querySelector('.kp-zu').onclick = schliesseKistePop;
+  p.querySelector('#rf-los').onclick = () => {
+    const datei = $('rf-dok').value, seite = Math.max(1, parseInt($('rf-seite').value, 10) || 1);
+    (val.fund ??= []).push({ datei, seite }); schliesseKistePop(); relSpeichern(); zeichneTisch();
+  };
+}
+
 function zeigeExzerptMehr() {
   const e = eintrag(); if (e?.art !== 'pdf' || !leserDok) return;
   const n = leserDok.seiten;
@@ -1479,7 +1640,7 @@ addEventListener('drop', async (e) => {
   if (akte && !offen() && !(akte.dokumente.length === 1 && akte.dokumente[0].gliederung > 1)) {
     const unter = document.elementFromPoint(e.clientX, e.clientY)?.closest('.blatt[data-datei]');
     const unterDok = unter ? dokument(unter.dataset.datei) : null;
-    const parent = unterDok ? (unterDok.art === 'anlage' ? unterDok.parent : unterDok.datei) : (aktiverTisch === 'haupt' || aktiverTisch === TEPPICH || aktiverTisch === EXZERPT ? null : aktiverTisch);
+    const parent = unterDok ? (unterDok.art === 'anlage' ? unterDok.parent : unterDok.datei) : (aktiverTisch === 'haupt' || aktiverTisch === TEPPICH || aktiverTisch === EXZERPT || aktiverTisch === RELATION ? null : aktiverTisch);
     const r0 = $('platte').getBoundingClientRect(); const g = groesse();
     let x = Math.max(0, (e.clientX - r0.left) / g - 60), y = Math.max(0, (e.clientY - r0.top) / g - 40);
     arbeitet(pdfs.length > 1 ? `${pdfs.length} Dokumente werden aufgelegt …` : `„${pdfs[0].name}“ wird aufgelegt …`);
@@ -1491,7 +1652,7 @@ addEventListener('drop', async (e) => {
         (z().dokumente ??= {})[j.datei] = parent ? { parent } : { parent: null, x, y };
         x += 30; y += 30;
       }
-      if (aktiverTisch === TEPPICH || aktiverTisch === EXZERPT) z().aktiverTisch = 'haupt';
+      if (aktiverTisch === TEPPICH || aktiverTisch === EXZERPT || aktiverTisch === RELATION) z().aktiverTisch = 'haupt';
       await sofortSpeichern();
       await oeffneAkte(akte.id);
     } catch (err) { alert('Auflegen hat nicht geklappt: ' + err.message); }

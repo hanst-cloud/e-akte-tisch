@@ -102,3 +102,34 @@ export async function wendeBefehleAn(ordner, aktionen) {
   await rename(pfad + '.neu', pfad);
   return { getan, meldungen };
 }
+
+// ---------- Relationstabelle (Punkt 4: „relationstechnische Synapse“) ----------
+// Eine Claude-Sitzung kann die Relation aus den Schriftsätzen füllen; Hans bearbeitet sie danach am Tisch.
+const REL_STATUS = ['offen', 'unstreitig', 'schluessig', 'bestritten', 'unerheblich', 'unschluessig'];
+const relFund = (arr) => (Array.isArray(arr) ? arr : [])
+  .map((f) => ({ datei: String(f?.datei ?? ''), seite: Math.max(1, parseInt(f?.seite, 10) || 1) }))
+  .filter((f) => f.datei);
+const relFeld = (v) => (v && typeof v === 'object' && !Array.isArray(v))
+  ? { text: String(v.text ?? ''), fund: relFund(v.fund) }
+  : { text: String(v ?? ''), fund: [] };
+function normRelZeile(r = {}) {
+  const status = REL_STATUS.includes(r?.wuerdigung?.status) ? r.wuerdigung.status : 'offen';
+  return {
+    id: neueId(), thema: String(r.thema ?? ''),
+    klaeger: relFeld(r.klaeger), beklagter: relFeld(r.beklagter), beweis: relFeld(r.beweis),
+    wuerdigung: { text: String(r?.wuerdigung?.text ?? ''), status },
+  };
+}
+/** Schreibt die Relationstabelle atomar in die tisch.json. ersetzen=true leert vorher, sonst werden Zeilen angehängt. */
+export async function setzeRelation(ordner, { rubrum, zeilen = [], ersetzen = false } = {}) {
+  const pfad = join(ordner, 'tisch.json');
+  let z; try { z = JSON.parse(await readFile(pfad, 'utf8')); } catch { z = {}; }
+  const r = (z.relation ??= { zeilen: [] });
+  if (typeof rubrum === 'string') r.rubrum = rubrum;
+  if (ersetzen) r.zeilen = [];
+  r.zeilen ??= [];
+  for (const roh of (Array.isArray(zeilen) ? zeilen : [])) r.zeilen.push(normRelZeile(roh));
+  await writeFile(pfad + '.neu', JSON.stringify(z, null, 1), 'utf8');
+  await rename(pfad + '.neu', pfad);
+  return { zeilen: r.zeilen.length };
+}
