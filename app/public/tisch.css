@@ -583,3 +583,10 @@ body.weg-modus .blatt .papier:hover::after { content: "⤵ Unwichtig"; position:
 .rel-mini:hover { background: #f4eccf; }
 .rel-weg { color: #b03a2e; } .rel-weg:hover { background: #fadbd8; }
 .rel-fuss { margin-top: 12px; }
+
+/* Schriftsatz von Claude entwerfen (Punkt 5) */
+.bm-claude-ss { margin-top: 6px; }
+.bm-claude-ss #bm-ss-claude { background: #4a6fa5; color: #fff; border: 0; border-radius: 6px; padding: 6px 10px; cursor: pointer; white-space: nowrap; }
+.bm-claude-ss #bm-ss-claude:hover { background: #5a82bd; }
+.bm-claude-ss #bm-ss-claude:disabled { background: #27ae60; }
+.bm-hinweis { display: block; margin-top: 5px; font-size: 11.5px; color: #6b6256; line-height: 1.4; }

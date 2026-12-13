@@ -463,6 +463,55 @@ const server = http.createServer(async (req, res) => {
       if (q('oeffnen') !== 'nein') oeffneMitWindows(pfad);
       return json(res, 200, { datei: name, kopf });
     }
+    if (url.pathname === '/api/akte-text' && req.method === 'GET') {
+      // Punkt 5: „Claude geht auf alles auf dem Tisch ein“ – ganze Akte als Text + Struktur + Relation/Exzerpt/Notizen.
+      const id = q('akte') ?? ''; const ordner = innerhalb(AKTEN, id);
+      const a = await ladeAkte(id);
+      const zd = a.zustand?.dokumente ?? {};
+      const mitText = q('text') !== 'nein';
+      const dokumente = [];
+      for (const d of a.dokumente) {
+        const s = zd[d.datei] ?? {};
+        let text = '';
+        if (mitText) { try { text = await textVon(join(ordner, d.datei)); } catch { text = ''; } }
+        dokumente.push({
+          datei: d.datei, titel: d.titel, art: d.art, parent: d.parent ?? null, herkunft: d.herkunft,
+          datum: d.datum ?? null, zeit: d.zeit ?? null, seiten: d.seiten, bezeichnung: d.bezeichnung ?? null,
+          teppich: !!s.teppich,
+          markierungen: (s.markierungen ?? []).map((m) => ({ seite: m.seite })),
+          notizen: (s.notizen ?? []).map((n) => ({ seite: n.seite, text: n.text ?? '' })),
+          lesezeichen: s.lesezeichen ?? [], blatt: s.blatt ?? null, text,
+        });
+      }
+      const titelVon = (datei) => a.dokumente.find((d) => d.datei === datei)?.titel ?? datei;
+      const exzerpt = (a.zustand?.exzerpt ?? []).map((e) => ({ datei: e.datei, titel: titelVon(e.datei), seite: e.seite }));
+      const einlagen = (a.zustand?.einlagen ?? []).map((e) => ({ titel: e.titel ?? '', kopf: !!e.kopf, html: e.html ?? '' }));
+      return json(res, 200, { akte: a.name, id, termin: a.termin, anonym: !!a.zustand?.anonym,
+        relation: a.zustand?.relation ?? { zeilen: [] }, exzerpt, einlagen, dokumente });
+    }
+    if (url.pathname === '/api/claude/schriftsatz' && req.method === 'POST') {
+      // Punkt 5: Claude schreibt einen Schriftsatz-Entwurf (Briefkopf/Rubrum wie /api/schriftsatz, Text von Claude).
+      const id = q('akte') ?? ''; const ordner = innerhalb(AKTEN, id);
+      const b = JSON.parse((await koerper(req, 4 * 1024 * 1024)).toString('utf8'));
+      const titel = String(b.titel ?? '').replace(/[<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+      const absaetze = Array.isArray(b.absaetze) ? b.absaetze.slice(0, 500).map((p) => ({ text: String(p?.text ?? ''), stil: p?.stil })) : [];
+      const a = await ladeAkte(id);
+      const eigene = a.dokumente.filter((d) => d.art !== 'anlage' && d.herkunft === 'eigen')
+        .sort((x, y) => ((x.datum ?? '') + (x.zeit ?? '')).localeCompare((y.datum ?? '') + (y.zeit ?? '')));
+      let text = '';
+      for (const d of eigene.reverse()) {
+        try { const t = await textVon(join(ordner, d.datei)); if (!text) text = t; if (/In dem Rechtsstreit/.test(t)) { text = t; break; } } catch { /* ohne Text */ }
+      }
+      const kopf = a.zustand?.anonym ? {} : kopfAus(text, a.termin);
+      const heute = new Date(); const tag = heute.toISOString().slice(0, 10);
+      await mkdir(join(ordner, ENTWURF_ORDNER), { recursive: true });
+      let name = `${tag} ${titel || 'Schriftsatz'}.docx`;
+      for (let i = 2; await stat(join(ordner, ENTWURF_ORDNER, name)).then(() => true, () => false); i++) name = `${tag} ${titel || 'Schriftsatz'} (${i}).docx`;
+      const pfad = join(ordner, ENTWURF_ORDNER, name);
+      await writeFile(pfad, schriftsatzDocx({ kopf, titel, datum: heute, absaetze }));
+      if (q('oeffnen') !== 'nein') oeffneMitWindows(pfad);
+      return json(res, 200, { datei: name, kopf, absaetze: absaetze.length });
+    }
     if (url.pathname === '/api/buch' && req.method === 'POST') {
       const id = q('akte') ?? ''; const ordner = innerhalb(AKTEN, id);
       const was = q('was') === 'exzerpt' ? 'exzerpt' : 'akte';

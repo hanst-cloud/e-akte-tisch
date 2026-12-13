@@ -2009,7 +2009,10 @@ async function zeigeMenue() {
   }
   h += `<div class="bm-wahl bm-ss"><b>Schriftsatz an das Gericht (Word)</b><span>Briefkopf, Gericht und Rubrum sind schon eingetragen</span>
         <div class="bm-zeile"><input id="bm-titel" placeholder="Überschrift, z. B. Klageerwiderung" maxlength="80">
-        <button type="button" id="bm-anlegen" class="haupt">In Word anlegen</button></div></div>`;
+        <button type="button" id="bm-anlegen" class="haupt">In Word anlegen</button></div>
+        <div class="bm-zeile bm-claude-ss"><input id="bm-ss-thema" placeholder="… oder: Thema, das Claude entwerfen soll" maxlength="200">
+        <button type="button" id="bm-ss-claude">⚖ Von Claude entwerfen</button></div>
+        <span class="bm-hinweis">Claude wertet alles auf dem Tisch aus (Schriftsätze, Anlagen, Relation, Notizen, Exzerpt) und schreibt einen Entwurf in den Schriftsatz. Wird als Auftrag gesammelt und von einer Claude-Sitzung abgearbeitet.</span></div>`;
   h += `<label class="bm-daneben"><input type="checkbox" id="bm-nebeneinander" ${localStorage.getItem('wordDaneben') === 'ja' ? 'checked' : ''}> Word rechts neben den Tisch legen (Tisch links)</label>`;
   h += '<div id="bm-entwuerfe"></div><button type="button" class="bm-schliessen" id="bm-zu">Schließen</button>';
   m.innerHTML = h; m.hidden = false;
@@ -2021,6 +2024,8 @@ async function zeigeMenue() {
   $('bm-zu').onclick = () => (m.hidden = true);
   $('bm-anlegen').onclick = legeSchriftsatzAn;
   $('bm-titel').onkeydown = (e) => { if (e.key === 'Enter') legeSchriftsatzAn(); };
+  $('bm-ss-claude').onclick = beauftrageSchriftsatz;
+  $('bm-ss-thema').onkeydown = (e) => { if (e.key === 'Enter') beauftrageSchriftsatz(); };
   $('bm-nebeneinander').onchange = (e) => localStorage.setItem('wordDaneben', e.target.checked ? 'ja' : 'nein');
   zeigeEntwuerfe();
 }
@@ -2041,6 +2046,17 @@ async function zeigeEntwuerfe() {
 function legeWordDaneben(datei) {
   fetch(`/api/nebeneinander?datei=${encodeURIComponent(datei)}`, { method: 'POST' }).then((r) => r.json())
     .then((j) => { if (!j.ok) zeigeMeldung('Word konnte nicht daneben gelegt werden: ' + (j.fehler ?? 'Fenster nicht gefunden')); }).catch(() => {});
+}
+async function beauftrageSchriftsatz() {
+  const thema = ($('bm-ss-thema').value.trim() || $('bm-titel').value.trim());
+  if (!thema) { $('bm-ss-thema').focus(); return; }
+  const btn = $('bm-ss-claude'); btn.disabled = true; btn.textContent = 'Auftrag gelegt ✓';
+  const text = `Schriftsatz entwerfen: ${thema}. Alles auf dem Tisch auswerten (Schriftsätze, Anlagen, Relationstabelle, Notizen, Exzerpt) und einen Entwurf an das Gericht schreiben.`;
+  try {
+    await fetch('/api/auftrag', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, akte: akte.id }) });
+    markiereClaudeKnopf();
+  } catch { btn.textContent = 'Fehler'; btn.disabled = false; return; }
+  setTimeout(() => ($('block-menue').hidden = true), 1400);
 }
 async function legeSchriftsatzAn() {
   const knopf = $('bm-anlegen'); knopf.disabled = true; knopf.textContent = 'Word öffnet …';

@@ -51,7 +51,9 @@ const absatz = (inhalt, { vor = 0, nach = 0, zeile, tabs, buendig, stil } = {}) 
   `<w:spacing w:before="${vor}" w:after="${nach}"${zeile ? ` w:line="${zeile}" w:lineRule="auto"` : ''}/>${buendig ? `<w:jc w:val="${buendig}"/>` : ''}</w:pPr>${inhalt}</w:p>`;
 const tab = '<w:r><w:tab/></w:r>';
 
-export function schriftsatzDocx({ kopf, titel, datum = new Date() }) {
+// Absatz-Stile für einen von Claude entworfenen Text (Punkt 5): Fließtext, Überschriften, Antrag (fett)
+const STIL = { fliesstext: 'Fliesstext', ueberschrift1: 'berschrift1', ueberschrift2: 'berschrift2' };
+export function schriftsatzDocx({ kopf, titel, datum = new Date(), absaetze }) {
   const d2 = datum.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
   const d4 = datum.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const klein = { schrift: 'Arial', gr: 17 };
@@ -77,7 +79,10 @@ export function schriftsatzDocx({ kopf, titel, datum = new Date() }) {
     absatz(lauf(kopf.rubrum || '…', { b: true }), { nach: 0 }) +
     absatz(lauf(kopf.az || ''), { nach: 360 });
   const ueberschrift = titel ? absatz(lauf(titel, { b: true, gr: 26 }), { nach: 240 }) : '';
-  const text = absatz(lauf(''), { stil: 'Fliesstext' });
+  // Leerer Fließtext zum Weiterschreiben – oder der von Claude entworfene Text (Punkt 5)
+  const text = Array.isArray(absaetze) && absaetze.length
+    ? absaetze.map((p) => absatz(lauf(String(p?.text ?? ''), p?.stil === 'antrag' ? { b: true } : {}), { stil: STIL[p?.stil] || 'Fliesstext' })).join('')
+    : absatz(lauf(''), { stil: 'Fliesstext' });
 
   const sect = `<w:sectPr><w:headerReference w:type="default" r:id="rKopf"/><w:pgSz w:w="11906" w:h="16838"/>` +
     `<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1418" w:header="567" w:footer="567" w:gutter="0"/><w:titlePg/></w:sectPr>`;
