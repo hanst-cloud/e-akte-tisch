@@ -36,6 +36,33 @@ export async function liesText(daten) {
   } finally { await doc.destroy(); }
 }
 
+/** Pro Seite die Textstücke mit Kasten als Seitenanteil (0..1, y von oben) – damit Claude Stellen markieren kann.
+ *  Rückgabe: [{ n, breite, hoehe, items: [{ s, x, y, w, h }] }] */
+export async function liesTextPositionen(daten) {
+  const doc = await getDocument({ data: new Uint8Array(daten), isEvalSupported: false, verbosity: 0 }).promise;
+  try {
+    const seiten = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const vp = page.getViewport({ scale: 1 });
+      const [pw, ph] = [vp.width, vp.height];
+      const tc = await page.getTextContent();
+      const items = [];
+      for (const it of tc.items) {
+        const s = it.str ?? ''; if (!s.trim()) continue;
+        const tr = it.transform; // [a,b,c,d,e,f]: e,f = Grundlinie links unten
+        const hPt = it.height || Math.hypot(tr[1], tr[3]) || 10;
+        const wPt = it.width || (s.length * hPt * 0.5);
+        const x = tr[4] / pw, w = wPt / pw;
+        const y = Math.max(0, (ph - tr[5] - hPt) / ph), h = Math.min(1, (hPt * 1.3) / ph);
+        items.push({ s, x: Math.max(0, x), y, w: Math.min(w, 1 - x), h, hasEOL: !!it.hasEOL });
+      }
+      seiten.push({ n, breite: Math.round(pw), hoehe: Math.round(ph), items });
+    }
+    return seiten;
+  } finally { await doc.destroy(); }
+}
+
 /** Liest Seitenzahl und zweistufiges Inhaltsverzeichnis: [{titel, seite (ab 0), kinder:[…]}] */
 export async function liesGliederung(daten) {
   const doc = await getDocument({ data: new Uint8Array(daten), isEvalSupported: false, verbosity: 0 }).promise;

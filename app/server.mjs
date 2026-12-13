@@ -6,8 +6,9 @@ import { readFile, writeFile, readdir, stat, mkdir, rename, rm, copyFile, unlink
 import { createReadStream } from 'node:fs';
 import { join, resolve, relative, extname, dirname, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { liesGliederung, zerlege, liesText } from './pdfwerk.mjs';
+import { liesGliederung, zerlege, liesText, liesTextPositionen } from './pdfwerk.mjs';
 import { zerlegeInAkte, seitenMerkmale, vorschlagSegmente } from './zerlege-seiten.mjs';
+import { wendeBefehleAn } from './claude-befehle.mjs';
 import { terminAus } from './termin.mjs';
 import { ordneAkte } from './ordnen.mjs';
 import { kopfAus, schriftsatzDocx } from './schriftsatz.mjs';
@@ -132,7 +133,7 @@ async function neueAkte(name, daten) {
 // ---------- Eingang: PDFs, die Hans (z. B. aus RA-MICRO) lose in den Akten-Ordner legt ----------
 const zz = (n) => String(n).padStart(2, '0');
 const jetztPraefix = () => { const j = new Date(); return `${j.getFullYear()}-${zz(j.getMonth() + 1)}-${zz(j.getDate())} ${zz(j.getHours())}.${zz(j.getMinutes())} `; };
-const aktenNr = (t) => (/^(\d{1,4})[-_/](\d{2})(?![\d-])/.exec(t.trim()) ?? []).slice(1, 3).join('/'); // „72-26_…“ → „72/26“ (RA-MICRO-Dateinamen)
+const aktenNr = (t) => (/^(\d{1,4})[-_/](\d{2})(?![\d-])/.exec(t.trim()) ?? []).slice(1, 3).join('/'); // „NN-JJ_…“ → „NN/JJ“ (RA-MICRO-Dateinamen)
 async function frei(pfad) { const st = pfad.replace(/\.pdf$/i, ''); let p = pfad; for (let i = 2; await stat(p).then(() => true, () => false); i++) p = `${st} (${i}).pdf`; return p; }
 async function verschiebe(von, nach) { await mkdir(dirname(nach), { recursive: true }); try { await rename(von, nach); } catch { await copyFile(von, nach); await unlink(von); } }
 
@@ -344,6 +345,22 @@ const server = http.createServer(async (req, res) => {
       // Seitenmerkmale + automatischer Abschnittsvorschlag (für „Claude in der App“ / zum Prüfen)
       const m = await seitenMerkmale(await readFile(innerhalb(innerhalb(AKTEN, q('akte') ?? ''), basename(q('datei') ?? ''))));
       return json(res, 200, { seiten: m.seiten, vorschlag: vorschlagSegmente(m) });
+    }
+    if (url.pathname === '/api/text' && req.method === 'GET') {
+      // Text einer Datei – für eine Claude-Sitzung, die „Befehle auf Zuruf“ erledigt (Stellen lesen, dann markieren)
+      const pfad = innerhalb(innerhalb(AKTEN, q('akte') ?? ''), basename(q('datei') ?? ''));
+      const daten = await readFile(pfad);
+      if (q('positionen') === '1') return json(res, 200, { seiten: await liesTextPositionen(daten) });
+      const text = await liesText(daten);
+      return json(res, 200, { seiten: text.split(/\f/).length > 1 ? text.split(/\f/) : [text] });
+    }
+    if (url.pathname === '/api/claude/anmerkungen' && req.method === 'POST') {
+      // Befehle auf Zuruf: Exzerpt, Lesezeichen, Haftnotiz, Markierung (auch „markierung-text“: Server findet die Stelle)
+      const ordner = innerhalb(AKTEN, q('akte') ?? '');
+      const b = JSON.parse((await koerper(req, 2 * 1024 * 1024)).toString('utf8'));
+      const aktionen = Array.isArray(b) ? b : (b.aktionen ?? []);
+      const r = await wendeBefehleAn(ordner, aktionen);
+      return json(res, 200, { ok: true, ...r });
     }
     if (url.pathname === '/api/eingang' && req.method === 'GET') return json(res, 200, { offen: await eingangListe(), erledigt: eingangErledigt });
     if (url.pathname === '/api/eingang' && req.method === 'POST') {

@@ -146,7 +146,7 @@ async function freierPfad(pfad) {
  * Zerlegt eine Datei EINER Akte an Ort und Stelle nach der geprüften Abschnittsliste:
  * schreibt die Teile in den Aktenordner, hängt die Anlagen an den Schriftsatz-Kopf (Büroklammer),
  * verschiebt das Original unsichtbar nach .original\ und trägt alles in tisch.json ein.
- * Das ist der Weg, den „Claude in der App“ und der EILIG-Auftrag AST1 nutzen.
+ * Das ist der Weg, den „Claude in der App“ und das Trennen einer Anlage ohne Verzeichnis nutzen.
  */
 export async function zerlegeInAkte(ordner, datei, segmente) {
   const quelle = join(ordner, datei);
