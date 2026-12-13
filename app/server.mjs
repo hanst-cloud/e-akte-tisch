@@ -7,6 +7,7 @@ import { createReadStream } from 'node:fs';
 import { join, resolve, relative, extname, dirname, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { liesGliederung, zerlege, liesText } from './pdfwerk.mjs';
+import { zerlegeInAkte, seitenMerkmale, vorschlagSegmente } from './zerlege-seiten.mjs';
 import { terminAus } from './termin.mjs';
 import { ordneAkte } from './ordnen.mjs';
 import { kopfAus, schriftsatzDocx } from './schriftsatz.mjs';
@@ -313,6 +314,25 @@ const server = http.createServer(async (req, res) => {
       const ordner = innerhalb(AKTEN, q('akte') ?? '');
       const neu = await zerlege(innerhalb(ordner, q('datei')), ordner);
       return json(res, 200, { akte: relative(AKTEN, neu).split(sep).join('/') });
+    }
+    if (url.pathname === '/api/zerlegen-seiten' && req.method === 'POST') {
+      // Zerlegen nach Seitenmerkmalen (ohne Inhaltsverzeichnis): eine Datei der Akte an Ort und Stelle
+      // in Schriftsatz + Anlagen trennen. Mit "segmente" (von Claude geprüft) oder als Vorschlag.
+      const ordner = innerhalb(AKTEN, q('akte') ?? '');
+      const datei = basename(q('datei') ?? '');
+      let segmente = null;
+      try { const b = (await koerper(req, 1024 * 1024)).toString('utf8'); if (b.trim()) segmente = JSON.parse(b).segmente ?? JSON.parse(b); } catch { /* kein Körper */ }
+      if (!Array.isArray(segmente) || !segmente.length) {
+        const m = await seitenMerkmale(await readFile(innerhalb(ordner, datei)));
+        segmente = vorschlagSegmente(m);
+      }
+      const r = await zerlegeInAkte(ordner, datei, segmente);
+      return json(res, 200, { ok: true, dateien: r.dateien, kopf: r.kopf });
+    }
+    if (url.pathname === '/api/merkmale' && req.method === 'GET') {
+      // Seitenmerkmale + automatischer Abschnittsvorschlag (für „Claude in der App“ / zum Prüfen)
+      const m = await seitenMerkmale(await readFile(innerhalb(innerhalb(AKTEN, q('akte') ?? ''), basename(q('datei') ?? ''))));
+      return json(res, 200, { seiten: m.seiten, vorschlag: vorschlagSegmente(m) });
     }
     if (url.pathname === '/api/eingang' && req.method === 'GET') return json(res, 200, { offen: await eingangListe(), erledigt: eingangErledigt });
     if (url.pathname === '/api/eingang' && req.method === 'POST') {
