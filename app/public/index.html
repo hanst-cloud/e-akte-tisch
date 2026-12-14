@@ -14,6 +14,7 @@
   <label class="akte-wahl">Akte
     <select id="akte"></select>
   </label>
+  <button type="button" class="holen-knopf" id="holen-knopf" title="Akte direkt aus RA-MICRO holen: Aktenzeichen eingeben – der Prozessteil kommt mit allen Dokumenten, Farben und Anlagen auf den Tisch. Bei einer schon vorhandenen Akte kommt nur, was neu ist.">⤓ Akte holen</button>
   <nav class="reiter" id="reiter" aria-label="Tische"></nav>
   <button type="button" class="design-knopf" id="design-knopf" title="Designeinstellungen: Farbe des Tisches und Aussehen der Werkzeugkiste">🎨 Design</button>
 </header>
@@ -27,6 +28,14 @@
   <div class="fw-kiste" id="fw-kiste"><button type="button" data-k="holz">☀ Hell</button><button type="button" data-k="schlicht">🌙 Dunkel</button></div>
 </div>
 <div class="zettel" id="zettel" hidden></div>
+<div class="farbwahl holen" id="holen" hidden>
+  <div class="fw-titel">Akte aus RA-MICRO holen</div>
+  <label class="holen-zeile">Aktenzeichen <input id="holen-az" placeholder="12/34" size="8" autocomplete="off"></label>
+  <div class="holen-hinweis">Holt den <b>Prozessteil</b> der Akte direkt aus RA-MICRO (nur lesen – in RA-MICRO ändert sich nichts).
+    Liegt die Akte schon auf dem Tisch, kommt nur, was neu ist.</div>
+  <button type="button" id="holen-los" class="holen-los">Holen</button>
+  <div class="holen-ergebnis" id="holen-ergebnis"></div>
+</div>
 <div class="mitnehmen-info" id="mitnehmen-info" hidden></div>
 <main class="tisch" id="tisch">
   <div class="platte" id="platte"></div>

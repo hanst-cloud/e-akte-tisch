@@ -2155,6 +2155,29 @@ for (const b of $('fw-kiste').children) b.onclick = () => {
   baueKiste(); zeichneDesign();
 };
 $('design-knopf').onclick = () => { const d = $('design'); d.hidden = !d.hidden; if (!d.hidden) zeichneDesign(); };
+// ---------- Akte aus RA-MICRO holen (14.12.2026) ----------
+$('holen-knopf').onclick = () => {
+  const h = $('holen'); h.hidden = !h.hidden; if (h.hidden) return;
+  const nr = /^(\d{1,4})[-_/](\d{2})(?![\d-])/.exec(akte?.id ?? '');
+  if (!$('holen-az').value && nr) $('holen-az').value = `${nr[1]}/${nr[2]}`;
+  $('holen-ergebnis').innerHTML = ''; $('holen-az').focus(); $('holen-az').select();
+};
+$('holen-az').onkeydown = (e) => { if (e.key === 'Enter') $('holen-los').click(); };
+$('holen-los').onclick = async () => {
+  const az = $('holen-az').value.trim(); if (!az) return;
+  const k = $('holen-los'); k.disabled = true; k.textContent = 'Wird geholt …';
+  $('holen-ergebnis').textContent = 'RA-MICRO wird gelesen, Word-Dateien werden in PDF umgewandelt – das dauert etwas.';
+  try {
+    const r = await (await fetch('/api/ramicro/holen', { method: 'POST', body: JSON.stringify({ az }) })).json();
+    if (typeof r.fehler === 'string') { $('holen-ergebnis').innerHTML = `<span class="f">${esc(r.fehler)}</span>`; return; }
+    const teile = [r.neueAkte ? `Neue Akte <b>${esc(r.akte.nummer)}</b> angelegt: ${r.neu.length} Dokumente.`
+      : r.neu.length ? `<b>${r.neu.length}</b> neue${r.neu.length > 1 ? '' : 's'} Dokument${r.neu.length > 1 ? 'e' : ''} in ${esc(r.akte.nummer)} (mit NEU-Marke).` : `${esc(r.akte.nummer)}: nichts Neues – alles liegt schon auf dem Tisch.`];
+    if (r.fehler?.length) teile.push(`<span class="f">Nicht geholt: ${r.fehler.map(esc).join('; ')}</span>`);
+    $('holen-ergebnis').innerHTML = teile.join('<br>');
+    await ladeAktenliste(r.id);
+  } catch (e) { $('holen-ergebnis').innerHTML = `<span class="f">${esc(e.message)}</span>`; }
+  finally { k.disabled = false; k.textContent = 'Holen'; }
+};
 function legeNebenKiste(el) {
   const k = $('kiste').getBoundingClientRect();
   el.style.right = 'auto'; el.style.left = Math.max(8, k.left - el.offsetWidth - 12) + 'px'; el.style.top = Math.max(62, k.top) + 'px';
@@ -2252,7 +2275,7 @@ async function zeigeMitnehmenInfo() {
   $('mn-aus')?.addEventListener('click', () => setze(false));
 }
 document.addEventListener('mousedown', (e) => {
-  for (const id of ['design', 'mitnehmen-info']) if (!$(id).hidden && !$(id).contains(e.target) && !e.target.closest('#design-knopf,#mitnehmen')) $(id).hidden = true;
+  for (const id of ['design', 'mitnehmen-info', 'holen']) if (!$(id).hidden && !$(id).contains(e.target) && !e.target.closest('#design-knopf,#mitnehmen,#holen-knopf')) $(id).hidden = true;
   const zt = $('zettel');
   if (!zt.hidden && !zt.dataset.fest && !zt.contains(e.target) && !e.target.closest('#k-buch')) schliesseZettel();
   if (!$('kiste-pop').hidden && !$('kiste-pop').contains(e.target) && !$('kiste').contains(e.target) && !e.target.closest('.lseite')) schliesseKistePop();

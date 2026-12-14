@@ -612,3 +612,15 @@ body.weg-modus .blatt .papier:hover::after { content: "⤵ Unwichtig"; position:
 .bm-claude-ss #bm-ss-claude:hover { background: #5497e0; }
 .bm-claude-ss #bm-ss-claude:disabled { background: var(--akzent); }
 .bm-hinweis { display: block; margin-top: 5px; font-size: 11.5px; color: var(--text-2); line-height: 1.4; }
+
+/* Akte holen (RA-MICRO, 14.12.2026) */
+.holen-knopf { border: 1px solid var(--rand, #d5dbe1); background: #fff; border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; color: var(--akzent, #2f6f4f); font-weight: 600; }
+.holen-knopf:hover { background: #f1f6f3; }
+.farbwahl.holen { left: 330px; right: auto; width: 360px; }
+.holen-zeile { display: flex; gap: 10px; align-items: center; font-weight: 600; margin: 8px 0; }
+.holen-zeile input { font: inherit; font-size: 18px; padding: 6px 10px; border: 1px solid #c8d0d8; border-radius: 6px; width: 120px; }
+.holen-hinweis { font-size: 13px; color: #5b6570; line-height: 1.4; margin-bottom: 10px; }
+.holen-los { background: var(--akzent, #2f6f4f); color: #fff; border: 0; border-radius: 8px; padding: 8px 18px; font: inherit; font-weight: 600; cursor: pointer; }
+.holen-los:disabled { opacity: .6; cursor: wait; }
+.holen-ergebnis { margin-top: 10px; font-size: 13.5px; line-height: 1.45; }
+.holen-ergebnis .f { color: #b03a2e; }

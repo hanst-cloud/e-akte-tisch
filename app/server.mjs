@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 import { abgleichen, liesAlleStaende, RECHNER, bestimmeOrt, letzterAbgleich } from './abgleich.mjs';
 import { baueBuch, bildAlsPdf } from './buch.mjs';
 import { stempleDatei, stempelText } from './stempel.mjs';
+import { holeAkte, aktenzeichen, liesRamicroAkte } from './ramicro.mjs';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 const AUSGABE_ORDNER = 'Ausgabe', BEWEIS_ORDNER = 'Beweismittel';
@@ -362,6 +363,26 @@ const server = http.createServer(async (req, res) => {
       const aktionen = Array.isArray(b) ? b : (b.aktionen ?? []);
       const r = await wendeBefehleAn(ordner, aktionen);
       return json(res, 200, { ok: true, ...r });
+    }
+    if (url.pathname === '/api/ramicro/akte' && req.method === 'GET') {
+      // Vorschau: was liegt in RA-MICRO im Ordner (Standard Prozessteil)? Nur lesen.
+      try { return json(res, 200, await liesRamicroAkte(q('az') ?? '', q('ordner') ?? 'Prozessteil')); }
+      catch (e) { return json(res, 400, { fehler: e.message }); }
+    }
+    if (url.pathname === '/api/ramicro/holen' && req.method === 'POST') {
+      // „Akte holen“: Prozessteil aus RA-MICROs Datenbank auf den Tisch (neue Akte oder Nachholen in die vorhandene)
+      const b = JSON.parse((await koerper(req, 64 * 1024)).toString('utf8') || '{}');
+      const a = aktenzeichen(b.az);
+      if (!a) return json(res, 400, { fehler: 'Bitte das Aktenzeichen so eingeben: 12/34' });
+      const nr = `${a.nr}/${String(a.jahr).slice(2)}`;
+      const schon = (await listeAkten()).find((x) => aktenNr(basename(x.id)) === nr);
+      try {
+        const r = await holeAkte(AKTEN, b.az, { ziel: schon ? innerhalb(AKTEN, schon.id) : null, ordner: b.ordner || 'Prozessteil' });
+        return json(res, 200, { ok: true, ...r, id: relative(AKTEN, r.ordner).split(sep).join('/') });
+      } catch (e) {
+        const fehlt = /network-related|Netzwerk|server was not found|nicht gefunden|ENOENT|SqlClient/i.test(e.message);
+        return json(res, 400, { fehler: fehlt ? 'RA-MICRO ist auf diesem Rechner nicht erreichbar – „Akte holen“ geht nur am Kanzleirechner.' : e.message });
+      }
     }
     if (url.pathname === '/api/claude/stempeln' && req.method === 'POST') {
       // Anlagenstempel nachholen: {dateien:[{datei, text?}]} – ohne text aus dem Titel („Anlage K1“). Original → .original\ungestempelt\
