@@ -65,5 +65,7 @@ export function ordneAkte(infos, zustand) {
   return reihenfolge.map(({ datei, titel, datum, zeit, kurz, art, parent, seiten, gliederung, herkunft }) =>
     ({ datei, titel, datum, zeit, kurz, art, parent: art === 'anlage' ? parent : null, seiten, gliederung,
       bezeichnung: z[datei]?.bezeichnung ?? datei.replace(/\.pdf$/i, ''),
-      herkunft: z[datei]?.herkunft ?? herkunft, herkunftErkannt: herkunft }));
+      herkunft: z[datei]?.herkunft ?? herkunft, herkunftErkannt: herkunft,
+      // Rubrik aus RA-MICRO (Nummer, Name, Farbe), falls die Akte von dort geholt wurde
+      rubrik: z[datei]?.rubrik ?? null, rubrikName: z[datei]?.rubrikName ?? null, rubrikFarbe: z[datei]?.rubrikFarbe ?? null }));
 }

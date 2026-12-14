@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process';
 import { abgleichen, liesAlleStaende, RECHNER, bestimmeOrt, letzterAbgleich } from './abgleich.mjs';
 import { baueBuch, bildAlsPdf } from './buch.mjs';
 import { stempleDatei, stempelText } from './stempel.mjs';
-import { holeAkte, aktenzeichen, liesRamicroAkte } from './ramicro.mjs';
+import { holeAkte, aktenzeichen, liesRamicroAkte, liesRamicroOrdner, liesRubriken, ordnerName, istProzessteil } from './ramicro.mjs';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 const AUSGABE_ORDNER = 'Ausgabe', BEWEIS_ORDNER = 'Beweismittel';
@@ -156,6 +156,8 @@ async function holeMailAntworten() {
   } finally { mailAbrufLaeuft = false; }
 }
 const ENTWURF_ORDNER = 'Schriftsätze';
+const ramicroFehler = (e) => /network-related|Netzwerk|server was not found|nicht gefunden|ENOENT|SqlClient/i.test(e.message)
+  ? 'RA-MICRO ist auf diesem Rechner nicht erreichbar – „Akte holen“ geht nur am Kanzleirechner.' : e.message;
 // Datei mit dem zuständigen Programm (Word) öffnen – Windows über den Explorer, Mac über „open“
 const oeffneMitWindows = (pfad) => spawn(process.platform === 'darwin' ? 'open' : 'explorer.exe', [pfad], { detached: true, stdio: 'ignore' }).unref();
 async function entwuerfe(ordner) {
@@ -446,6 +448,17 @@ const server = http.createServer(async (req, res) => {
       const r = await wendeBefehleAn(ordner, aktionen);
       return json(res, 200, { ok: true, ...r });
     }
+    if (url.pathname === '/api/ramicro/ordner' && req.method === 'GET') {
+      // Unterordner einer Akte in RA-MICRO mit Zahl der Dokumente (für die Auswahl beim Holen). Nur lesen.
+      try {
+        const r = await liesRamicroOrdner(q('az') ?? '');
+        const a = aktenzeichen(q('az')); const nr = `${a.nr}/${String(a.jahr).slice(2)}`;
+        const schon = (await listeAkten()).filter((x) => aktenNr(x.id.split('/')[0]) === nr).map((x) => x.id);
+        const ordner = r.ordner.map((o) => ({ ...o, liegt: schon.some((id) => istProzessteil(o.name) ? !id.includes('/') : id.split('/').slice(1).join('/') === ordnerName(o.name)) }));
+        return json(res, 200, { ...r, ordner, aufDemTisch: schon });
+      } catch (e) { return json(res, 400, { fehler: ramicroFehler(e) }); }
+    }
+    if (url.pathname === '/api/ramicro/rubriken' && req.method === 'GET') return json(res, 200, { rubriken: [...(await liesRubriken()).values()] });
     if (url.pathname === '/api/ramicro/akte' && req.method === 'GET') {
       // Vorschau: was liegt in RA-MICRO im Ordner (Standard Prozessteil)? Nur lesen.
       try { return json(res, 200, await liesRamicroAkte(q('az') ?? '', q('ordner') ?? 'Prozessteil')); }
@@ -457,13 +470,25 @@ const server = http.createServer(async (req, res) => {
       const a = aktenzeichen(b.az);
       if (!a) return json(res, 400, { fehler: 'Bitte das Aktenzeichen so eingeben: 12/34' });
       const nr = `${a.nr}/${String(a.jahr).slice(2)}`;
-      const schon = (await listeAkten()).find((x) => aktenNr(basename(x.id)) === nr);
+      // vorhandene Akte: gleiche Aktennummer im obersten Ordnernamen (auch wenn dort nur Unterordner-Tische liegen)
+      const schon = (await listeAkten()).find((x) => aktenNr(x.id.split('/')[0]) === nr);
+      const ordnerWahl = (Array.isArray(b.ordner) ? b.ordner : [b.ordner || 'Prozessteil']).filter(Boolean);
+      const ergebnisse = [];
       try {
-        const r = await holeAkte(AKTEN, b.az, { ziel: schon ? innerhalb(AKTEN, schon.id) : null, ordner: b.ordner || 'Prozessteil' });
-        return json(res, 200, { ok: true, ...r, id: relative(AKTEN, r.ordner).split(sep).join('/') });
+        // Ordner nacheinander (Word-Umwandlung je Ordner); ein Fehler in einem Ordner hält die anderen nicht auf
+        for (const o of ordnerWahl) {
+          try {
+            const r = await holeAkte(AKTEN, b.az, { ziel: schon ? innerhalb(AKTEN, schon.id.split('/')[0]) : null, ordner: o });
+            ergebnisse.push({ ok: true, ordnerName: o, ...r, id: relative(AKTEN, r.ordner).split(sep).join('/') });
+          } catch (e) {
+            if (ordnerWahl.length === 1) throw e;
+            ergebnisse.push({ ok: false, ordnerName: o, fehler: ramicroFehler(e) });
+          }
+        }
+        // Rückgabe wie bisher (erster Ordner) + alle Ergebnisse
+        return json(res, 200, { ...ergebnisse.find((x) => x.ok), ok: true, ergebnisse });
       } catch (e) {
-        const fehlt = /network-related|Netzwerk|server was not found|nicht gefunden|ENOENT|SqlClient/i.test(e.message);
-        return json(res, 400, { fehler: fehlt ? 'RA-MICRO ist auf diesem Rechner nicht erreichbar – „Akte holen“ geht nur am Kanzleirechner.' : e.message });
+        return json(res, 400, { fehler: ramicroFehler(e) });
       }
     }
     if (url.pathname === '/api/claude/stempeln' && req.method === 'POST') {

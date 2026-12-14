@@ -40,15 +40,23 @@ try {
   if ($Modus -eq 'akte') {
     $j2 = $Jahr % 100; $j4 = if ($Jahr -lt 100) { 2000 + $Jahr } else { $Jahr }
     $akte = Abfrage 'RAMICRO' "select top 1 sAktenNummer as nummer, sAktenKurzBezeichnung as kurz, sGerichtsstand as gericht from tblAkten where iLaufendeNummer=@nr and iAktenjahrgang in (@j2,@j4) and isnull(yIDUnterakte,0)=0" @{ '@nr' = $Nr; '@j2' = $j2; '@j4' = $j4 }
-    # Ordner (Knoten) der E-Akte: IDParentNode = 'A\\<Jahr>\<Nr>\0'
-    $knoten = Abfrage 'raEloakte' "select n.IDNode as id, ltrim(rtrim(t.Text)) as name from tblElo_TreeNodes n left join tblElo_Text t on t.IDText=n.IDNodeText where n.IDParentNode=@p" @{ '@p' = "A\\$j4\$Nr\0" }
-    $wahl = @($knoten | Where-Object { $_.name -eq $Ordner })
+    # Ordner (Knoten) der E-Akte: erste Ebene IDParentNode = 'A\\<Jahr>\<Nr>\0'; dazu jeder Knoten, in dem ein Dokument der Akte liegt
+    $doksJe = Abfrage 'raEloakte' "select isnull(IDNode,0) as id, count(*) as n from tblElo_AktenArchiv where AktenNr=@nr and Jahrgang in (@j2,@j4) and isnull(UAkte,0)=0 group by isnull(IDNode,0)" @{ '@nr' = $Nr; '@j2' = $j2; '@j4' = $j4 }
+    $mitDoks = @($doksJe | ForEach-Object { [int]$_.id } | Where-Object { $_ -ne 0 })
+    $extra = if ($mitDoks.Count) { " or n.IDNode in (" + ($mitDoks -join ',') + ")" } else { '' }
+    $knoten = Abfrage 'raEloakte' "select n.IDNode as id, ltrim(rtrim(t.Text)) as name from tblElo_TreeNodes n left join tblElo_Text t on t.IDText=n.IDNodeText where n.IDParentNode=@p$extra" @{ '@p' = "A\\$j4\$Nr\0" }
+    $ordnerListe = @($knoten | ForEach-Object { $id = [int]$_.id; $z = @($doksJe | Where-Object { [int]$_.id -eq $id }); [pscustomobject]@{ id = $id; name = $($n = (($_.name -replace '\s+', ' ').Trim()); if ($n) { $n } else { 'Ordner ohne Namen ' + $id }); dokumente = $(if ($z.Count) { [int]$z[0].n } else { 0 }) } })
+    $ohne = @($doksJe | Where-Object { [int]$_.id -eq 0 })
+    if ($ohne.Count) { $ordnerListe += [pscustomobject]@{ id = 0; name = '(ohne Unterordner)'; dokumente = [int]$ohne[0].n } }
+    # Gewählter Ordner (Leerzeichen zählen nicht doppelt: „Q  Tasche“ = „Q Tasche“)
+    $soll = ($Ordner -replace '\s+', ' ').Trim()
+    $wahl = @($ordnerListe | Where-Object { $_.name -eq $soll })
     $doks = @()
     if ($wahl.Count) {
       $ids = ($wahl | ForEach-Object { [int]$_.id }) -join ','
-      $doks = Abfrage 'raEloakte' "select Nr as nr, ltrim(rtrim(isnull(Rubrik,''))) as rubrik, isnull(ParentDoc,0) as parent, Version as version, EinfDatum as eingefuegt, Dateiname as datei, Bemerkung as titel, Quelle as quelle, Status as status, IDNode as knoten, isnull(ArchivID,0) as archiv from tblElo_AktenArchiv where AktenNr=@nr and Jahrgang in (@j2,@j4) and isnull(UAkte,0)=0 and IDNode in ($ids) order by Version" @{ '@nr' = $Nr; '@j2' = $j2; '@j4' = $j4 }
+      $doks = Abfrage 'raEloakte' "select Nr as nr, ltrim(rtrim(isnull(Rubrik,''))) as rubrik, isnull(ParentDoc,0) as parent, Version as version, EinfDatum as eingefuegt, Dateiname as datei, Bemerkung as titel, Quelle as quelle, Status as status, isnull(IDNode,0) as knoten, isnull(ArchivID,0) as archiv from tblElo_AktenArchiv where AktenNr=@nr and Jahrgang in (@j2,@j4) and isnull(UAkte,0)=0 and isnull(IDNode,0) in ($ids) order by Version" @{ '@nr' = $Nr; '@j2' = $j2; '@j4' = $j4 }
     }
-    @{ ok = $true; akte = $(if ($akte.Count) { $akte[0] } else { $null }); ordner = @($knoten | ForEach-Object { $_.name }); dokumente = @($doks) } | ConvertTo-Json -Depth 5 -Compress
+    @{ ok = $true; akte = $(if ($akte.Count) { $akte[0] } else { $null }); ordner = @($ordnerListe); dokumente = @($doks) } | ConvertTo-Json -Depth 5 -Compress
     exit
   }
   if ($Modus -eq 'umwandeln') {

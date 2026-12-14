@@ -275,6 +275,7 @@ function eckKnopf(el, art, titel, tun) {
   el.querySelector('.papier').append(k);
 }
 
+const HERKUNFTS_RUBRIK = new Set(['95', '94', '75', '74', '85', '01', '04', '03', '05', '06']); // Rubriken, aus denen die Herkunftsfarbe folgt
 function baueBlatt(d, g) {
   const s = dz(d.datei);
   const b = BREITE * g, h = b * VERHAELTNIS;
@@ -318,10 +319,22 @@ function baueBlatt(d, g) {
     el.append(k);
   }
   const datum = d.datum ? deDatum(d.datum) : '';
-  el.insertAdjacentHTML('beforeend', `<div class="beschriftung${d.art !== 'anlage' && d.herkunft ? ' von-' + d.herkunft : ''}"><div class="t"></div><div class="d"></div></div>`);
-  if (d.art !== 'anlage' && d.herkunft) el.classList.add('von-' + d.herkunft); // Herkunftsstreifen an der Karte (modernes Design)
+  // RA-MICRO-Rubrik ohne eindeutige Herkunft (z. B. 45 Korrespondenz, 55 Unterlagen): Farbe der Rubrik statt geratener Herkunft
+  const rubrikFarbig = d.rubrik && d.rubrikFarbe && !HERKUNFTS_RUBRIK.has(d.rubrik);
+  const von = d.art !== 'anlage' && d.herkunft && !rubrikFarbig ? d.herkunft : null;
+  el.insertAdjacentHTML('beforeend', `<div class="beschriftung${von ? ' von-' + von : ''}"><div class="t"></div><div class="d"></div></div>`);
+  if (von) el.classList.add('von-' + von); // Herkunftsstreifen an der Karte (modernes Design)
   el.querySelector('.beschriftung .t').textContent = d.titel;
-  el.querySelector('.beschriftung .d').textContent = d.bezeichnung && d.bezeichnung !== d.titel ? d.bezeichnung : (datum + (d.zeit ? ' ' + d.zeit : ''));
+  // „03.10.2026 04:55 - Titel“ unter dem Titel nur einmal: bei gleichem Titel nur Datum und Uhrzeit
+  const bez = d.bezeichnung && d.bezeichnung !== d.titel ? d.bezeichnung : (datum + (d.zeit ? ' ' + d.zeit : ''));
+  const kurzBez = /^(\d{2}\.\d{2}\.\d{4}(?: \d{2}:\d{2})?) - (.*)$/.exec(bez);
+  el.querySelector('.beschriftung .d').textContent = kurzBez && kurzBez[2].replace(/\.(pdf|docx?|rtf|msg)$/i, '').replace(/\W/g, '').toLowerCase() === String(d.titel).replace(/\W/g, '').toLowerCase() ? kurzBez[1] : bez;
+  if (d.rubrik) { // Rubrik aus RA-MICRO: Nummer, Name, Farbe wie dort
+    const r = document.createElement('div'); r.className = 'rubrik'; r.title = `Rubrik in RA-MICRO: ${d.rubrik} – ${d.rubrikName ?? ''}`;
+    r.innerHTML = `<span class="rf" style="background:${esc(d.rubrikFarbe ?? 'transparent')}"></span>${esc(d.rubrik)} · ${esc(d.rubrikName ?? 'Rubrik ' + d.rubrik)}`;
+    el.querySelector('.beschriftung').append(r);
+    if (!von && d.rubrikFarbe && d.art !== 'anlage') { el.classList.add('von-rubrik'); el.style.setProperty('--rubrik', d.rubrikFarbe); }
+  }
   if (aktiverTisch === TEPPICH) eckKnopf(el, 'zurueck', 'Zurückholen – das Blatt kommt wieder dorthin, wo es lag', () => holeAusDemMuell(d.datei));
   else eckKnopf(el, 'weg', 'Unwichtig – zur Seite legen (nichts wird gelöscht, Sie können es zurückholen)', () => legeWeg(d.datei));
   ziehbar(el, papier, s, {
@@ -2160,23 +2173,48 @@ $('holen-knopf').onclick = () => {
   const h = $('holen'); h.hidden = !h.hidden; if (h.hidden) return;
   const nr = /^(\d{1,4})[-_/](\d{2})(?![\d-])/.exec(akte?.id ?? '');
   if (!$('holen-az').value && nr) $('holen-az').value = `${nr[1]}/${nr[2]}`;
-  $('holen-ergebnis').innerHTML = ''; $('holen-az').focus(); $('holen-az').select();
+  holenZuruecksetzen(); $('holen-az').focus(); $('holen-az').select();
 };
+// Schritt 1: Aktenzeichen → Ordnerliste aus RA-MICRO (mit Zahl der Dokumente); Schritt 2: angekreuzte Ordner holen
+let holenOrdnerFuer = '';
+function holenZuruecksetzen() { holenOrdnerFuer = ''; $('holen-ordner').innerHTML = ''; $('holen-ergebnis').innerHTML = ''; $('holen-los').textContent = 'Ordner zeigen'; }
+$('holen-az').oninput = holenZuruecksetzen;
 $('holen-az').onkeydown = (e) => { if (e.key === 'Enter') $('holen-los').click(); };
 $('holen-los').onclick = async () => {
   const az = $('holen-az').value.trim(); if (!az) return;
-  const k = $('holen-los'); k.disabled = true; k.textContent = 'Wird geholt …';
-  $('holen-ergebnis').textContent = 'RA-MICRO wird gelesen, Word-Dateien werden in PDF umgewandelt – das dauert etwas.';
+  const k = $('holen-los'); k.disabled = true;
   try {
-    const r = await (await fetch('/api/ramicro/holen', { method: 'POST', body: JSON.stringify({ az }) })).json();
+    if (holenOrdnerFuer !== az) {
+      k.textContent = 'RA-MICRO wird gelesen …'; $('holen-ergebnis').innerHTML = '';
+      const r = await (await fetch('/api/ramicro/ordner?az=' + encodeURIComponent(az))).json();
+      if (typeof r.fehler === 'string') { $('holen-ergebnis').innerHTML = `<span class="f">${esc(r.fehler)}</span>`; k.textContent = 'Ordner zeigen'; return; }
+      let h = `<div class="ho-kopf"><b>${esc(r.akte.nummer)}</b> ${esc(r.akte.kurz ?? '')} – welche Ordner?</div>`;
+      for (const o of r.ordner) {
+        const leer = !o.dokumente;
+        h += `<label class="ho-zeile${leer ? ' leer' : ''}"><input type="checkbox" value="${esc(o.name)}"${leer ? ' disabled' : ''}${!leer && o.name === 'Prozessteil' ? ' checked' : ''}>`;
+        h += `<span>${esc(o.name)}</span><i>${o.dokumente ? o.dokumente + ' Dok.' : 'leer'}${o.liegt ? ' · liegt schon auf dem Tisch' : ''}</i></label>`;
+      }
+      $('holen-ordner').innerHTML = h; holenOrdnerFuer = az; k.textContent = 'Holen';
+      return;
+    }
+    const ordner = [...$('holen-ordner').querySelectorAll('input:checked')].map((c) => c.value);
+    if (!ordner.length) { $('holen-ergebnis').innerHTML = '<span class="f">Bitte mindestens einen Ordner ankreuzen.</span>'; return; }
+    k.textContent = 'Wird geholt …';
+    $('holen-ergebnis').textContent = 'RA-MICRO wird gelesen, Word-Dateien werden in PDF umgewandelt – das dauert etwas.';
+    const r = await (await fetch('/api/ramicro/holen', { method: 'POST', body: JSON.stringify({ az, ordner }) })).json();
     if (typeof r.fehler === 'string') { $('holen-ergebnis').innerHTML = `<span class="f">${esc(r.fehler)}</span>`; return; }
-    const teile = [r.neueAkte ? `Neue Akte <b>${esc(r.akte.nummer)}</b> angelegt: ${r.neu.length} Dokumente.`
-      : r.neu.length ? `<b>${r.neu.length}</b> neue${r.neu.length > 1 ? '' : 's'} Dokument${r.neu.length > 1 ? 'e' : ''} in ${esc(r.akte.nummer)} (mit NEU-Marke).` : `${esc(r.akte.nummer)}: nichts Neues – alles liegt schon auf dem Tisch.`];
-    if (r.fehler?.length) teile.push(`<span class="f">Nicht geholt: ${r.fehler.map(esc).join('; ')}</span>`);
-    $('holen-ergebnis').innerHTML = teile.join('<br>');
+    const zeilen = (r.ergebnisse ?? [r]).map((e) => {
+      if (!e.ok) return `<span class="f">${esc(e.ordnerName)}: ${esc(e.fehler)}</span>`;
+      let t = `<b>${esc(e.ordnerName ?? 'Prozessteil')}</b>: ` + (e.neueAkte ? `neuer Tisch mit ${e.neu.length} Dokumenten.`
+        : e.neu.length ? `${e.neu.length} neue${e.neu.length > 1 ? '' : 's'} Dokument${e.neu.length > 1 ? 'e' : ''} (mit NEU-Marke).` : 'nichts Neues – alles liegt schon da.');
+      if (e.fehler?.length) t += `<br><span class="f">Nicht geholt: ${e.fehler.map(esc).join('; ')}</span>`;
+      return t;
+    });
+    $('holen-ergebnis').innerHTML = zeilen.join('<br>');
+    holenOrdnerFuer = ''; k.textContent = 'Ordner zeigen';
     await ladeAktenliste(r.id);
   } catch (e) { $('holen-ergebnis').innerHTML = `<span class="f">${esc(e.message)}</span>`; }
-  finally { k.disabled = false; k.textContent = 'Holen'; }
+  finally { k.disabled = false; if (k.textContent.endsWith('…')) k.textContent = holenOrdnerFuer ? 'Holen' : 'Ordner zeigen'; }
 };
 function legeNebenKiste(el) {
   const k = $('kiste').getBoundingClientRect();

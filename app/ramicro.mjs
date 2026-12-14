@@ -59,12 +59,49 @@ export function aktenzeichen(az) {
 
 export const pruefeRamicro = () => ps(['-Modus', 'pruefen'], 20000);
 
+// ── Rubriken (14.12.2026): RA-MICROs Auswahlliste „Rubriken E-Akte“ = Datei <Daten>\mas\Rubrik.msk
+//    (Zeilen „Kennz<TAB>Beschreibung<TAB>RRRGGGBBB“, Windows-Zeichensatz). Ältere Kennzeichen (KO, UN, FA …) aus Rubrik_alte.msk.txt.
+let rubrikCache = null;
+function liesMsk(text) {
+  const m = new Map();
+  for (const z of text.split(/\r?\n/)) {
+    const [k, name, farbe] = z.split('\t'); if (!k || name == null) continue;
+    const f = /^(\d{3})(\d{3})(\d{3})$/.exec((farbe ?? '').trim());
+    m.set(k.trim(), { nr: k.trim(), name: name.replace(/\s+/g, ' ').trim(), farbe: f ? '#' + f.slice(1).map((x) => Number(x).toString(16).padStart(2, '0')).join('') : null });
+  }
+  return m;
+}
+export async function liesRubriken() {
+  if (rubrikCache && Date.now() - rubrikCache.zeit < 10 * 60 * 1000) return rubrikCache.liste;
+  const lies = async (n) => { try { return liesMsk(new TextDecoder('windows-1252').decode(await readFile(join(DATEN(), 'mas', n)))); } catch { return new Map(); } };
+  const alt = await lies('Rubrik_alte.msk.txt'), neu = await lies('Rubrik.msk');
+  const liste = new Map([...alt, ...neu]); // aktuelle Liste geht vor
+  rubrikCache = { zeit: Date.now(), liste };
+  return liste;
+}
+/** Rubrik eines Dokuments: Nummer, Name, Farbe wie in RA-MICRO; unbekannt → das Kennzeichen selbst */
+export async function rubrikInfo(nr) {
+  const k = String(nr ?? '').trim(); if (!k) return null;
+  return (await liesRubriken()).get(k) ?? { nr: k, name: `Rubrik ${k}`, farbe: null };
+}
+// Ordnername wie in RA-MICRO (doppelte Leerzeichen weg, verbotene Zeichen ersetzt): „X beA oder E-Mail / Versch.“ → „X beA oder E-Mail _ Versch.“
+export const ordnerName = (n) => String(n).replace(/\s+/g, ' ').trim().replace(/[<>:"/\\|?*]/g, '_').replace(/[. ]+$/, '') || 'Ordner';
+export const istProzessteil = (n) => String(n ?? '').replace(/\s+/g, ' ').trim().toLowerCase() === 'prozessteil';
+
+/** Nur die Ordnerliste einer Akte (mit Zahl der Dokumente) – für die Auswahl beim Holen */
+export async function liesRamicroOrdner(az) {
+  const a = aktenzeichen(az); if (!a) throw new Error('Aktenzeichen bitte so: 12/34');
+  const r = await ps(['-Modus', 'akte', '-Nr', String(a.nr), '-Jahr', String(a.jahr), '-Ordner', ''], 60000);
+  if (!r.akte) throw new Error(`Akte ${a.nr}/${String(a.jahr).slice(2)} gibt es in RA-MICRO nicht.`);
+  return { akte: r.akte, ordner: r.ordner };
+}
+
 /** Liest Akte und Dokumentliste (ohne etwas zu kopieren) */
 export async function liesRamicroAkte(az, ordner = 'Prozessteil') {
   const a = aktenzeichen(az); if (!a) throw new Error('Aktenzeichen bitte so: 12/34');
   const r = await ps(['-Modus', 'akte', '-Nr', String(a.nr), '-Jahr', String(a.jahr), '-Ordner', ordner], 60000);
   if (!r.akte) throw new Error(`Akte ${a.nr}/${String(a.jahr).slice(2)} gibt es in RA-MICRO nicht.`);
-  if (!r.dokumente.length) throw new Error(`In der Akte ${r.akte.nummer} gibt es keinen Ordner „${ordner}“ mit Dokumenten (vorhanden: ${r.ordner.join(', ')}).`);
+  if (!r.dokumente.length) throw new Error(`In der Akte ${r.akte.nummer} gibt es keinen Ordner „${ordner}“ mit Dokumenten (vorhanden: ${r.ordner.filter((o) => o.dokumente).map((o) => o.name).join(', ')}).`);
   return { ...a, ...r };
 }
 
@@ -76,8 +113,10 @@ function zeitTeile(version) {
     de: `${zz(d.getUTCDate())}.${zz(d.getUTCMonth() + 1)}.${d.getUTCFullYear()} ${zz(d.getUTCHours())}:${zz(d.getUTCMinutes())}` };
 }
 const sauber = (t) => t.replace(/\.(pdf|docx?|rtf|msg)$/i, '').replace(/_/g, ' ').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) || 'Dokument';
-const HERKUNFT = { 95: 'eigen', 94: 'eigen', 75: 'gegner', 74: 'gegner', 85: 'gericht' };
-const ANLAGE_RUBRIK = new Set(['94', '74']);
+// Herkunftsfarbe (grün/blau/rot) nur, wo die Rubrik sie eindeutig sagt; alle anderen Rubriken zeigen Name und Farbe aus RA-MICRO
+const HERKUNFT = { 95: 'eigen', 94: 'eigen', 75: 'gegner', 74: 'gegner', 85: 'gericht', '01': 'eigen', '04': 'eigen', '03': 'gericht', '05': 'gegner', '06': 'gegner' };
+// Anlagen-Rubriken: „… Anlagen“ (94 eigene, 74 Gegner, 64 Dritte/SV; alte Kennzeichen 04, 06)
+const ANLAGE_RUBRIK = new Set(['94', '74', '64', '04', '06']);
 
 /** Ordnername einer neuen Akte wie beim RA-MICRO-Export: „12-34_Kläger _ Beklagte“ */
 export const aktenOrdnerName = (akte) => `${akte.nummer.replace('/', '-')}_${akte.kurz ?? ''}`.replace(/\//g, '_').replace(/[<>:"\\|?*]/g, '_').trim();
@@ -88,7 +127,9 @@ export const aktenOrdnerName = (akte) => `${akte.nummer.replace('/', '-')}_${akt
  */
 export async function holeAkte(aktenDir, az, { ziel = null, ordner = 'Prozessteil' } = {}) {
   const r = await liesRamicroAkte(az, ordner);
-  const aktenOrdner = ziel ?? join(aktenDir, aktenOrdnerName(r.akte));
+  // Prozessteil liegt im Aktenordner selbst (wie bisher); jeder andere Unterordner wird ein eigener Tisch „<Akte> › <Unterordner>“
+  const wurzel = ziel ?? join(aktenDir, aktenOrdnerName(r.akte));
+  const aktenOrdner = istProzessteil(ordner) ? wurzel : join(wurzel, ordnerName(ordner === '(ohne Unterordner)' ? 'Ohne Unterordner' : ordner));
   const neueAkte = !(await stat(aktenOrdner).then(() => true, () => false));
   await mkdir(aktenOrdner, { recursive: true });
   const tischPfad = join(aktenOrdner, 'tisch.json');
@@ -156,7 +197,8 @@ export async function holeAkte(aktenDir, az, { ziel = null, ordner = 'Prozesstei
   for (const p of plan) {
     if (!dateiNamen.some((n) => n.toLowerCase() === p.name.toLowerCase()) && !neu.includes(p)) continue; // zerlegte Originale nicht eintragen
     const e = (z.dokumente[p.name] ??= {});
-    e.ramicro = p.d.nr; if (p.d.rubrik) e.rubrik = p.d.rubrik;
+    e.ramicro = p.d.nr;
+    if (p.d.rubrik) { const ri = await rubrikInfo(p.d.rubrik); e.rubrik = p.d.rubrik; e.rubrikName = ri.name; e.rubrikFarbe = ri.farbe; }
     e.bezeichnung ??= p.bezeichnung;
     const herkunft = HERKUNFT[p.d.rubrik] ?? (/^d3\\/i.test(p.d.datei) ? 'eigen' : null);
     if (herkunft && !e.herkunft) e.herkunft = herkunft;
@@ -169,7 +211,7 @@ export async function holeAkte(aktenDir, az, { ziel = null, ordner = 'Prozesstei
       if (!neueAkte) e.neu = true; // NEU-Marke bis zum ersten Aufschlagen
     }
   }
-  z.quelle ??= `RA-MICRO ${r.akte.nummer} (${ordner})`;
+  z.quelle ??= `RA-MICRO ${r.akte.nummer} (${ordner.replace(/\s+/g, ' ').trim()})`;
   await writeFile(tischPfad + '.neu', JSON.stringify(z, null, 1), 'utf8');
   await rename(tischPfad + '.neu', tischPfad);
   return { akte: r.akte, ordner: aktenOrdner, neueAkte, neu: neu.map((p) => p.name), schonDa, fehler, gesamt: plan.length };
