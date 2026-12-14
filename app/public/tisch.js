@@ -330,10 +330,7 @@ function baueBlatt(d, g) {
   const bez = d.bezeichnung && d.bezeichnung !== d.titel ? d.bezeichnung : (datum + (d.zeit ? ' ' + d.zeit : ''));
   const kurzBez = /^(\d{2}\.\d{2}\.\d{4}(?: \d{2}:\d{2})?) - (.*)$/.exec(bez);
   el.querySelector('.beschriftung .d').textContent = kurzBez && kurzBez[2].replace(/\.(pdf|docx?|rtf|msg)$/i, '').replace(/\W/g, '').toLowerCase() === String(d.titel).replace(/\W/g, '').toLowerCase() ? kurzBez[1] : bez;
-  if (d.rubrik) { // Rubrik aus RA-MICRO: Nummer, Name, Farbe wie dort
-    const r = document.createElement('div'); r.className = 'rubrik'; r.title = `Rubrik in RA-MICRO: ${d.rubrik} – ${d.rubrikName ?? ''}`;
-    r.innerHTML = `<span class="rf" style="background:${esc(d.rubrikFarbe ?? 'transparent')}"></span>${esc(d.rubrik)} · ${esc(d.rubrikName ?? 'Rubrik ' + d.rubrik)}`;
-    el.querySelector('.beschriftung').append(r);
+  if (d.rubrik) { // Rubrik aus RA-MICRO: nur die Farbe am Blatt (Hans 14.12.: keine Zeile „Nummer · Name“)
     if (!von && d.rubrikFarbe && d.art !== 'anlage') { el.classList.add('von-rubrik'); el.style.setProperty('--rubrik', d.rubrikFarbe); }
   }
   if (d.word) { // Word-Blatt (14.12.2026): echte Word-Datei, das Blatt zeigt den gespeicherten Stand
@@ -2179,23 +2176,7 @@ for (const b of $('fw-kiste').children) b.onclick = () => {
   einstellungen.kiste = b.dataset.k; localStorage.setItem('kistenStil', b.dataset.k); sichereEinstellungen();
   baueKiste(); zeichneDesign();
 };
-$('design-knopf').onclick = () => { const d = $('design'); d.hidden = !d.hidden; if (!d.hidden) { zeichneDesign(); zeichneRubrikLegende(); } };
-// Legende der Rubriken wie in RA-MICRO (14.12.2026): 17 Hauptrubriken in RA-MICRO-Reihenfolge, die übrigen aufklappbar
-async function zeichneRubrikLegende() {
-  const box = $('fw-rubriken');
-  let liste = [];
-  try { liste = (await (await fetch('/api/ramicro/rubriken')).json()).rubriken ?? []; } catch { /* ohne RA-MICRO */ }
-  if (!liste.length) { // Laptop: Rubriken, die in dieser Akte vorkommen
-    const m = new Map(); for (const d of akte?.dokumente ?? []) if (d.rubrik && !m.has(d.rubrik)) m.set(d.rubrik, { nr: d.rubrik, name: d.rubrikName, farbe: d.rubrikFarbe, haupt: true });
-    liste = [...m.values()].sort((a, b) => b.nr.localeCompare(a.nr, 'de', { numeric: true }));
-  }
-  if (!liste.length) { box.hidden = true; return; }
-  const zeile = (r) => `<div class="rl-zeile"><span class="rf" style="background:${esc(r.farbe ?? 'transparent')}"></span><b>${esc(r.nr)}</b> ${esc(r.name ?? '')}</div>`;
-  const haupt = liste.filter((r) => r.haupt), rest = liste.filter((r) => !r.haupt);
-  box.innerHTML = '<div class="fw-kopf">Rubriken (wie in RA-MICRO)</div>' + haupt.map(zeile).join('')
-    + (rest.length ? `<details><summary>weitere ${rest.length} (ältere und seltene)</summary>${rest.map(zeile).join('')}</details>` : '');
-  box.hidden = false;
-}
+$('design-knopf').onclick = () => { const d = $('design'); d.hidden = !d.hidden; if (!d.hidden) zeichneDesign(); };
 async function oeffneWord(name) {
   const r = await fetch(`/api/oeffnen?akte=${encodeURIComponent(akte.id)}&datei=${encodeURIComponent(name)}`, { method: 'POST' });
   zeigeMeldung(r.ok ? 'Word öffnet sich. Nach dem Speichern zeigt das Blatt den neuen Stand (nach etwa einer Minute).' : 'Die Word-Datei wurde nicht gefunden.');
