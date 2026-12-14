@@ -11,8 +11,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 GlobalWorkerOptions.workerSrc = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'vendor/pdfjs-node/pdf.worker.min.mjs')).href;
 
-// Woran die eigenen Schriftsätze zu erkennen sind (Briefkopf). Für eine andere Kanzlei hier anpassen.
-const EIGENE_MERKMALE = [/Wirtschaftsmediator/i, /Lehrbeauftragter an der TU Dresden/i, /hans\s*theisen\s*\|\s*rechtsanwalt/i];
+// Woran die eigenen Schriftsätze zu erkennen sind (Briefkopf) – kommt aus dem Briefkopf der Kanzlei (briefkopf.mjs), nicht aus dem Code.
+let EIGENE_MERKMALE = [];
+export function setzeEigeneMerkmale(liste) { EIGENE_MERKMALE = liste; }
 const GERICHT = /\b(Amts|Land|Oberlandes|Arbeits|Landesarbeits|Sozial|Landessozial|Verwaltungs|Oberverwaltungs|Finanz|Familien)gericht\b|Bundesgerichtshof|Bundesarbeitsgericht|Bundessozialgericht/i;
 /** 'eigen' | 'gericht' | 'gegner' (ohne Text, z. B. Scan: 'gegner' als Vermutung) */
 export function herkunftAus(text) {

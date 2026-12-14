@@ -673,3 +673,11 @@ body.weg-modus .blatt .papier:hover::after { content: "⤵ Unwichtig"; position:
   background: #2b579a; color: #fff; font-size: 10px; }
 .blatt .beschriftung .word-marke:hover { background: #dfe9f8; }
 
+
+/* Briefkopf ausfüllen (Paket zum Weitergeben, 14.12.2026) */
+.farbwahl.briefkopf { position: fixed; left: 50%; top: 12vh; transform: translateX(-50%); width: 420px; z-index: 60; }
+.briefkopf .bk-zeile { display: grid; grid-template-columns: 80px 1fr; align-items: center; gap: 8px; margin: 6px 0; font-size: 13.5px; }
+.briefkopf .bk-zeile input { padding: 5px 8px; border: 1px solid #c9d2da; border-radius: 6px; font: inherit; }
+.briefkopf .bk-knoepfe { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.briefkopf .bk-knoepfe button:not(.holen-los) { padding: 6px 12px; border: 1px solid #c9d2da; border-radius: 6px; background: #fff; cursor: pointer; }
+.fw-briefkopf { padding: 6px 12px; border: 1px solid #c9d2da; border-radius: 8px; background: #fff; cursor: pointer; font: inherit; font-size: 13px; }

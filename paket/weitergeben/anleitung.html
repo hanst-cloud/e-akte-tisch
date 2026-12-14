@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>RAM-Desk – Anleitung</title>
+<style>
+  @page { size: A4; margin: 18mm 18mm 18mm 20mm; }
+  body { font: 11.5pt/1.5 "Segoe UI", system-ui, sans-serif; color: #1d2733; margin: 0; }
+  h1 { font-size: 24pt; color: #2f6f4f; margin: 0 0 2mm; }
+  .unter { color: #5b6876; margin-bottom: 8mm; }
+  h2 { font-size: 15pt; color: #2f6f4f; margin: 9mm 0 3mm; border-bottom: 1px solid #dfe5ea; padding-bottom: 1mm; page-break-after: avoid; }
+  h3 { font-size: 12pt; margin: 6mm 0 2mm; page-break-after: avoid; }
+  ol { padding-left: 7mm; } li { margin: 1.2mm 0; }
+  .kasten { background: #f1f7f3; border-left: 4px solid #2f6f4f; padding: 3mm 4mm; border-radius: 2mm; margin: 4mm 0; page-break-inside: avoid; }
+  .warn { background: #fdf6e7; border-left-color: #c58a12; }
+  b.k { background: #eef2f5; border: 1px solid #d5dde4; border-radius: 1.5mm; padding: 0 1.5mm; font-weight: 600; white-space: nowrap; }
+  .klein { font-size: 10pt; color: #5b6876; }
+  .seite { page-break-before: always; }
+  table { border-collapse: collapse; width: 100%; font-size: 10.5pt; margin: 3mm 0; }
+  th, td { border: 1px solid #dfe5ea; padding: 2mm 3mm; text-align: left; vertical-align: top; }
+  th { background: #eef2f5; }
+</style>
+</head>
+<body>
+<h1>RAM-Desk</h1>
+<div class="unter">Die Akte auf dem Tisch – Anleitung zum Einrichten · für Windows</div>
+
+<div class="kasten">
+RAM-Desk legt Ihre Akte als einzelne Blätter auf einen Tisch: Schriftsätze nebeneinander, Anlagen auf eigenen Anlagentischen,
+dazu Lupe, Textmarker, Haftnotizen, Lesezeichen, Exzerpt, Relationstabelle, Schreibblock und Schriftsatz in Word.
+RAM-Desk läuft nur auf Ihrem Rechner; es gibt kein Konto und keinen Server im Internet.<br><br>
+Claude ist dabei Ihr Gehilfe: Sie schreiben oder diktieren im RAM-Desk eine Aufgabe („Markiere in der Klage alle Stellen zur
+Kündigung“), und Claude erledigt sie. Dafür brauchen Sie ein Claude-Abonnement (Teil A). RAM-Desk selbst funktioniert auch ohne Claude.
+</div>
+
+<p>Die Anleitung hat drei Teile:</p>
+<ol>
+  <li><b>Teil A</b> – Claude abonnieren und einrichten (mit einem Abschnitt zur Schweigepflicht)</li>
+  <li><b>Teil B</b> – RAM-Desk einrichten</li>
+  <li><b>Teil C</b> – Woher kommen Ihre Akten?</li>
+</ol>
+
+<h2>Teil A – Claude abonnieren</h2>
+<h3>1. Konto anlegen</h3>
+<ol>
+  <li>Öffnen Sie im Browser die Seite <b>claude.ai</b>.</li>
+  <li>Klicken Sie auf <b class="k">Registrieren</b> bzw. <b class="k">Sign up</b>.</li>
+  <li>Geben Sie Ihre E-Mail-Adresse ein und bestätigen Sie den Link, den Sie per E-Mail bekommen.</li>
+</ol>
+<h3>2. Abo wählen</h3>
+<ol>
+  <li>Klicken Sie unten links auf Ihren Namen.</li>
+  <li>Klicken Sie auf <b class="k">Einstellungen</b> und dann auf <b class="k">Abrechnung</b> bzw. <b class="k">Upgrade</b>.</li>
+  <li>Wählen Sie <b>Pro</b>, wenn Sie es erst einmal ausprobieren möchten. Wählen Sie <b>Max</b>, wenn Sie täglich damit arbeiten.</li>
+  <li>Die aktuellen Preise stehen auf der Preisseite von Anthropic (<b>claude.com/pricing</b>).</li>
+</ol>
+<h3>3. Claude-App für Windows</h3>
+<ol>
+  <li>Öffnen Sie im Browser <b>claude.ai/download</b>.</li>
+  <li>Klicken Sie auf <b class="k">Windows</b> und dann auf die heruntergeladene Datei, um die App zu installieren.</li>
+  <li>Öffnen Sie die App und melden Sie sich mit Ihrem Konto an.</li>
+  <li>Klicken Sie oben auf <b class="k">Code</b>.</li>
+  <li>Wählen Sie als Ordner den Ordner <b>RAM-Desk</b>, den Sie in Teil B entpacken. Diesen Schritt können Sie nach Teil B nachholen.</li>
+  <li>Claude kennt RAM-Desk dann: Im Paket liegt eine Beschreibung für Claude (Datei „CLAUDE.md“). Sie müssen nichts erklären.</li>
+</ol>
+
+<div class="kasten warn">
+<h3 style="margin-top:0">Schweigepflicht – bitte vor der ersten echten Akte lesen</h3>
+<p>Was Claude lesen soll, wird zur Verarbeitung an Anthropic, den Anbieter von Claude, übertragen. RAM-Desk selbst schickt nichts
+ins Internet; Daten verlassen den Rechner nur, wenn Sie Claude eine Aufgabe geben.</p>
+<ol>
+  <li><b>Nutzung zum Trainieren ausschalten:</b> In der Claude-App unten links auf Ihren Namen, dann <b class="k">Einstellungen</b>,
+    dann <b class="k">Datenschutz</b>. Dort die Einstellung ausschalten, mit der Ihre Chats zur Verbesserung der Modelle genutzt werden
+    dürfen (die Bezeichnung kann leicht abweichen).</li>
+  <li><b>Für Mandantendaten:</b> Die Weitergabe an einen Dienstleister ist nach <b>§ 203 StGB</b> und <b>§ 43e BRAO</b> nur unter
+    bestimmten Voraussetzungen zulässig. Dazu gehören insbesondere eine Vereinbarung über die Verschwiegenheit und ein Vertrag
+    über die Auftragsverarbeitung. Anthropic bietet für Kanzleien die Angebote <b>Team</b> bzw. <b>Enterprise</b> an, bei denen ein
+    solcher Vertrag abgeschlossen werden kann. Ob und mit welchem Angebot Sie Mandantendaten einsetzen, entscheiden Sie selbst.</li>
+  <li><b>Zum Üben:</b> Nehmen Sie zunächst die mitgelieferte erfundene Musterakte, eigene Unterlagen ohne Mandantenbezug oder
+    anonymisierte Akten.</li>
+</ol>
+<p class="klein">Dieser Abschnitt ist ein sachlicher Hinweis, keine Rechtsberatung.</p>
+</div>
+
+<h2 class="seite">Teil B – RAM-Desk einrichten</h2>
+<h3>1. Herunterladen</h3>
+<ol>
+  <li>Klicken Sie auf den Link, den Sie bekommen haben.</li>
+  <li>Klicken Sie auf <b class="k">Herunterladen</b>. Die Datei <b>RAM-Desk.zip</b> landet im Ordner „Downloads“.</li>
+</ol>
+<h3>2. Freigeben und entpacken</h3>
+<ol>
+  <li>Öffnen Sie den Ordner „Downloads“ (Explorer, links „Downloads“).</li>
+  <li>Klicken Sie mit der rechten Maustaste auf <b>RAM-Desk.zip</b> und dann auf <b class="k">Eigenschaften</b>.</li>
+  <li>Setzen Sie unten das Häkchen bei <b class="k">Zulassen</b> und klicken Sie auf <b class="k">OK</b>.
+    (Steht dort kein „Zulassen“, ist nichts zu tun.)</li>
+  <li>Klicken Sie wieder mit der rechten Maustaste auf <b>RAM-Desk.zip</b> und dann auf <b class="k">Alle extrahieren …</b>.</li>
+  <li>Als Ziel empfehlen wir Ihren Ordner „Dokumente“, also z. B. <b>C:\Users\IhrName\Documents</b>. Klicken Sie auf <b class="k">Extrahieren</b>.</li>
+  <li>Es entsteht der Ordner <b>RAM-Desk</b>. Ein OneDrive-Ordner ist nicht nötig. Sollen die Akten in OneDrive gesichert werden,
+    geht das später auch (siehe Teil C).</li>
+</ol>
+<h3>3. Einrichten</h3>
+<ol>
+  <li>Öffnen Sie den Ordner <b>RAM-Desk</b>.</li>
+  <li>Klicken Sie doppelt auf <b>RAM-Desk einrichten</b>.</li>
+  <li>Falls Windows „Der Computer wurde durch Windows geschützt“ meldet: Klicken Sie auf <b class="k">Weitere Informationen</b>
+    und dann auf <b class="k">Trotzdem ausführen</b>.</li>
+  <li>Die Meldung „RAM-Desk ist eingerichtet“ mit <b class="k">OK</b> schließen. RAM-Desk öffnet sich.</li>
+  <li>Auf Ihrer Windows-Oberfläche liegt jetzt das Symbol <b>RAM-Desk</b>. Damit öffnen Sie RAM-Desk künftig.</li>
+</ol>
+<h3>4. Briefkopf und Musterakte</h3>
+<ol>
+  <li>Beim ersten Start fragt RAM-Desk nach Ihrem <b>Briefkopf</b> (Name, Kanzlei, Anschrift). Er steht oben auf jedem Schriftsatz,
+    den Sie im RAM-Desk anlegen. Mit <b class="k">Später</b> geht es auch ohne. Ändern können Sie ihn jederzeit: oben rechts
+    <b class="k">Design</b> und dann <b class="k">Briefkopf ändern</b>.</li>
+  <li>Oben links unter „Akte“ ist die <b>Musterakte (erfunden)</b> gewählt. Klicken Sie auf ein Blatt, um es aufzuschlagen.</li>
+  <li>Klicken Sie auf die Büroklammer an einem Blatt, um seine Anlagen zu sehen.</li>
+  <li>Fahren Sie mit der Maus über einen Knopf. Nach einem Moment erscheint eine kurze Erklärung.</li>
+</ol>
+
+<h2 class="seite">Teil C – Woher kommen Ihre Akten?</h2>
+<p>RAM-Desk braucht Ihre Akte als <b>PDF-Datei</b>: entweder als eine ganze Akte oder als einzelne Schriftstücke. Es gibt zwei Wege, sie auf den
+Tisch zu bringen:</p>
+<ol>
+  <li><b>Auf den Tisch ziehen:</b> PDF-Datei mit der Maus aus dem Explorer auf den RAM-Desk ziehen. Eine ganze Akte mit
+    Inhaltsverzeichnis (Lesezeichen) wird von selbst in Schriftsätze und Anlagen zerlegt und eine neue Akte. Ein einzelnes
+    Schriftstück, auf ein Blatt gezogen, wird dessen Anlage.</li>
+  <li><b>In den Aktenordner legen:</b> Im Ordner <b>RAM-Desk\Akten</b> ist jeder Unterordner eine Akte. Legen Sie PDFs dort hinein
+    oder legen Sie eine PDF direkt in „Akten“: RAM-Desk fragt dann oben rechts, in welche Akte sie gehört.</li>
+</ol>
+<p>Woher die PDFs kommen, hängt von Ihrer Kanzleisoftware ab:</p>
+<table>
+  <tr><th>Quelle</th><th>So bekommen Sie die PDF</th></tr>
+  <tr><td>Kanzleisoftware<br><span class="klein">z. B. Advoware, AnNoText, RA-MICRO, Actaport</span></td>
+    <td>Die meisten Programme können eine E-Akte oder einzelne Dokumente als PDF speichern, z. B. über „Akte als PDF
+      exportieren“, „Drucken“ → „Microsoft Print to PDF“ oder einen Export mit Inhaltsverzeichnis. Ein Export mit Lesezeichen ist am
+      besten, denn dann zerlegt RAM-Desk die Akte von selbst.</td></tr>
+  <tr><td>beA-Nachrichten</td><td>Die Anhänge (meist PDF) aus dem beA bzw. aus Ihrer Kanzleisoftware speichern und auf den Tisch ziehen.</td></tr>
+  <tr><td>Eingescannte Post</td><td>Mit dem Scanner als PDF in den Aktenordner scannen.</td></tr>
+  <tr><td>Gerichtliche Akteneinsicht</td><td>Die elektronische Akte kommt meist als PDF, oft mit Inhaltsverzeichnis: einfach auf den Tisch ziehen.</td></tr>
+</table>
+<div class="kasten">
+<b>Sagen Sie Claude in der App, welche Kanzleisoftware Sie haben – Claude kann den Weg dann für Ihren Rechner einrichten.</b>
+Zum Beispiel: „Ich arbeite mit Advoware. Richte bitte ein, dass meine Akten in den RAM-Desk kommen.“ Claude kann etwa den
+Exportordner Ihrer Software als Aktenordner einrichten, die Akten in einen OneDrive-Ordner legen oder einen kleinen Ablauf bauen, der
+neue Exporte von selbst auf den Tisch legt.
+</div>
+
+<h2>Claude Aufgaben geben</h2>
+<ol>
+  <li>Rechts auf dem Tisch steht der Kasten <b>Aufgaben an Claude</b>.</li>
+  <li>Schreiben Sie dort, was Claude tun soll, oder klicken Sie auf <b class="k">Diktieren</b>. Edge schickt die Sprache dafür an Microsoft, um sie in Text umzuwandeln.</li>
+  <li>Klicken Sie auf <b class="k">Abschicken</b>.</li>
+  <li>Schreiben Sie in der Claude-App (Bereich „Code“, Ordner RAM-Desk): <b>„Aufgaben vom RAM-Desk abarbeiten“</b>.</li>
+  <li>Claude erledigt die Aufgaben; im Kasten sehen Sie „erledigt“ und eine kurze Antwort. Fragen von Claude stehen ebenfalls im
+    Kasten, und Sie antworten gleich dort.</li>
+</ol>
+<p class="klein">Wenn etwas nicht klappt: Schreiben Sie in der Claude-App einfach, was Sie sehen („RAM-Desk öffnet sich nicht“).
+Claude kann auf Ihrem Rechner nachsehen und es beheben.</p>
+</body>
+</html>

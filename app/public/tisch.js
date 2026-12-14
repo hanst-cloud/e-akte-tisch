@@ -108,8 +108,12 @@ async function naechste() {
 }
 
 // ---------- Akten wählen ----------
+let OHNE_RAMICRO = false; // Paket zum Weitergeben (RAMDESK_QUELLE=ordner): kein „Akte holen“, kein „Mitnehmen“, Aufgaben an Claude
+const TEAM = () => (OHNE_RAMICRO ? 'Claude' : 'das Juristen-Team');
 async function ladeAktenliste(wunsch) {
   const r = await (await fetch('/api/akten')).json();
+  OHNE_RAMICRO = r.quelle === 'ordner';
+  $('holen-knopf').hidden = OHNE_RAMICRO;
   const sel = $('akte');
   sel.innerHTML = '';
   for (const a of r.akten) sel.add(new Option(a.name, a.id));
@@ -1142,8 +1146,8 @@ function baueKiste() {
     if (aktiverTisch === EXZERPT) h += kw('k-buch', 'buch', 'Exzerpt als Buch', 'Alle Exzerpt-Seiten mit Stempel zu einer PDF-Datei zusammenfügen');
     else if (aktiverTisch !== TEPPICH) h += kw('k-buch', 'buch', 'Akte als Buch', 'Die ganze Akte wieder zu einer PDF-Datei zusammenfügen – mit allem, was Sie bearbeitet haben');
     if (aktiverTisch !== TEPPICH && aktiverTisch !== EXZERPT) h += kw('k-unwichtig', 'unwichtig', 'Unwichtig', 'Ganze Dokumente, die Sie nicht brauchen, zur Seite legen – auf die Ebene „Unwichtig“. Nichts wird gelöscht.', wegModus ? 'an' : '');
-    h += kw('mitnehmen', 'koffer', 'Mitnehmen', 'Diese Akte fest auf alle Rechner holen (z. B. Laptop für den Gerichtstermin)', 'mitnehmen');
-    h += kw('k-claude', 'claude', 'Aufgaben', 'Dem Juristen-Team eine Aufgabe geben (schreiben oder diktieren), z. B. „Erstelle eine relationstechnische Synapse“. Rückfragen kommen aufs Handy.');
+    if (!OHNE_RAMICRO) h += kw('mitnehmen', 'koffer', 'Mitnehmen', 'Diese Akte fest auf alle Rechner holen (z. B. Laptop für den Gerichtstermin)', 'mitnehmen');
+    h += kw('k-claude', 'claude', 'Aufgaben', (OHNE_RAMICRO ? 'Claude' : 'Dem Juristen-Team') + ' eine Aufgabe geben (schreiben oder diktieren), z. B. „Erstelle eine relationstechnische Synapse“. Rückfragen kommen aufs Handy.');
   } else {
     const ex = L.quelle?.art === 'exzerpt', dok = L.quelle?.art === 'dok';
     const einl = eintrag()?.art === 'einlage';
@@ -2163,11 +2167,42 @@ fetch('/api/einstellungen').then((r) => r.json()).then((e) => {
 }).catch(() => {});
 const sichereEinstellungen = () => fetch('/api/einstellungen', { method: 'PUT', body: JSON.stringify(einstellungen) }).catch(() => {});
 function waehleFarbe(f) { setzeFarbe(f); einstellungen.tischfarbe = f; sichereEinstellungen(); zeichneDesign(); }
+// ---------- Briefkopf für Schriftsätze (Paket zum Weitergeben, 14.12.2026) ----------
+async function pruefeBriefkopf() {
+  try { const { briefkopf } = await (await fetch('/api/briefkopf')).json(); if (!briefkopf && !localStorage.getItem('briefkopfSpaeter')) zeigeBriefkopf(null); } catch { /* Server nicht da */ }
+}
+async function zeigeBriefkopf(b) {
+  if (b === undefined) { try { b = (await (await fetch('/api/briefkopf')).json()).briefkopf; } catch { b = null; } }
+  const z = b?.zeilen ?? [];
+  const titel = b?.titel ?? '';
+  const [name, beruf] = titel.includes('|') ? titel.split('|').map((s) => s.trim()) : [titel, 'Rechtsanwalt'];
+  const feld = (id, lab, wert, ph) => `<label class="bk-zeile">${lab}<input id="bk-${id}" value="${esc(wert ?? '')}" placeholder="${esc(ph)}"></label>`;
+  let box = $('briefkopf');
+  if (!box) { box = document.createElement('div'); box.id = 'briefkopf'; box.className = 'farbwahl briefkopf'; document.body.append(box); }
+  box.innerHTML = `<div class="fw-titel">Ihr Briefkopf</div>
+    <div class="holen-hinweis">Erscheint oben auf jedem Schriftsatz, den Sie hier anlegen, und hilft, Ihre eigenen Schriftsätze in einer Akte zu erkennen (grün).
+    Bleibt auf diesem Rechner; Sie können ihn jederzeit unter „Design“ ändern.</div>
+    ${feld('name', 'Name', name, 'z. B. Dr. Max Muster')}${feld('beruf', 'Beruf', beruf || 'Rechtsanwalt', 'Rechtsanwalt')}
+    ${feld('kanzlei', 'Kanzlei', z[0], 'z. B. Kanzlei Muster')}${feld('strasse', 'Straße', z[2], 'Musterstraße 1')}
+    ${feld('ort', 'PLZ Ort', z[3], '12345 Musterstadt')}${feld('tel', 'Telefon', (z[4] ?? '').replace(/^Telefon:\s*/, ''), '')}
+    ${feld('mail', 'E-Mail', (z[5] ?? '').replace(/^E-Mail:\s*/, ''), '')}
+    <div class="bk-knoepfe"><button type="button" id="bk-spaeter">Später</button><button type="button" id="bk-ok" class="holen-los">Speichern</button></div>`;
+  box.hidden = false;
+  $('bk-spaeter').onclick = () => { localStorage.setItem('briefkopfSpaeter', '1'); box.hidden = true; };
+  $('bk-ok').onclick = async () => {
+    const v = (id) => $('bk-' + id).value.trim();
+    if (!v('name')) { $('bk-name').focus(); return; }
+    const zeilen = [v('kanzlei'), '', v('strasse'), v('ort'), v('tel') ? 'Telefon: ' + v('tel') : '', v('mail') ? 'E-Mail: ' + v('mail') : ''];
+    await fetch('/api/briefkopf', { method: 'PUT', body: JSON.stringify({ titel: `${v('name')} | ${v('beruf') || 'Rechtsanwalt'}`, zeilen }) });
+    box.hidden = true; zeigeMeldung('Briefkopf gespeichert.');
+  };
+}
 function zeichneDesign() {
   const jetzt = getComputedStyle(document.documentElement).getPropertyValue('--tischfarbe').trim().toLowerCase();
   const istHell = (h) => { const m = /^#?([0-9a-f]{6})$/i.exec(h); if (!m) return false; const z = parseInt(m[1], 16); return (0.299 * ((z >> 16) & 255) + 0.587 * ((z >> 8) & 255) + 0.114 * (z & 255)) > 150; };
   $('fw-felder').innerHTML = TISCHFARBEN.map(([f, n]) => `<button type="button" data-f="${f}" style="background:${f};color:${istHell(f) ? '#2b2418' : '#fff'};text-shadow:${istHell(f) ? 'none' : '0 1px 2px rgba(0,0,0,.45)'}" class="${f === jetzt ? 'an' : ''}">${n}</button>`).join('');
   $('fw-felder').querySelectorAll('button').forEach((b) => (b.onclick = () => waehleFarbe(b.dataset.f)));
+  $('fw-briefkopf').onclick = () => { $('design').hidden = true; zeigeBriefkopf(); };
   $('fw-eigen').value = /^#[0-9a-f]{6}$/.test(jetzt) ? jetzt : TISCH_STD;
   for (const b of $('fw-kiste').children) b.classList.toggle('an', b.dataset.k === (einstellungen.kiste ?? 'holz'));
 }
@@ -2398,7 +2433,7 @@ addEventListener('focus', pruefeEingang);
 // Liegt über „Ton“ und „Video & Bild“ auf dem Arbeitstisch. Eine Claude-Sitzung startet von selbst und arbeitet sie ab;
 // Rückfragen kommen per E-Mail aufs Handy und stehen hier mit Antwortfeld. Auf anderen Ebenen: dasselbe als bewegliches Feld (#claude).
 let auftraege = [], claudeOffen = false;
-const AUFTRAG_STATUS = { 'offen': '⏳ wartet', 'in Arbeit': '⚙ Juristen-Team arbeitet', 'rueckfrage': '❓ Rückfrage an Sie', 'erledigt': '✓ erledigt', 'abgelehnt': '⨯ nicht gemacht' };
+const AUFTRAG_STATUS = { 'offen': '⏳ wartet', get 'in Arbeit'() { return OHNE_RAMICRO ? '⚙ Claude arbeitet' : '⚙ Juristen-Team arbeitet'; }, 'rueckfrage': '❓ Rückfrage an Sie', 'erledigt': '✓ erledigt', 'abgelehnt': '⨯ nicht gemacht' };
 const SPRACHE = window.SpeechRecognition || window.webkitSpeechRecognition;
 function zeigeClaude() {
   if (!$('geraete').hidden && $('auf-text')) { $('auf-text').focus(); $('aufgaben').classList.add('blinken'); setTimeout(() => $('aufgaben').classList.remove('blinken'), 900); return; }
@@ -2439,14 +2474,14 @@ function zeichneAufgabenIn(box, vid, mitKopf) {
   const merk = {}; box.querySelectorAll('textarea').forEach((t) => { merk[t.id] = t.value; });
   const fokus = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : null;
   const liste = auftragListe();
-  let h = mitKopf ? `<div class="cl-kopf" id="cl-griff"><b>Aufgaben an das Juristen-Team</b><button type="button" id="cl-zu" title="Schließen">✕</button></div>`
-    : `<div class="auf-kopf"><b>Aufgaben</b><span>an das Juristen-Team</span></div>`;
+  let h = mitKopf ? `<div class="cl-kopf" id="cl-griff"><b>Aufgaben an ${TEAM()}</b><button type="button" id="cl-zu" title="Schließen">✕</button></div>`
+    : `<div class="auf-kopf"><b>Aufgaben</b><span>an ${TEAM()}</span></div>`;
   h += `<div class="cl-eingabe"><textarea id="${vid}-text" rows="2" placeholder="Aufgabe schreiben oder diktieren … z. B. „Erstelle eine relationstechnische Synapse“"></textarea></div>`;
   h += `<div class="auf-knoepfe">`;
   if (SPRACHE) h += `<button type="button" class="auf-mikro" id="${vid}-mikro" title="Diktieren: anklicken, sprechen, nochmal anklicken zum Beenden. Hinweis: Edge schickt die Sprache dafür an Microsoft (Internet), um sie in Text umzuwandeln.">🎤 Diktieren</button>`;
   h += `<button type="button" id="${vid}-ab" class="haupt">Abschicken</button></div>`;
   h += `<div class="cl-liste">`;
-  if (!liste.length) h += `<div class="cl-leer">Noch keine Aufgaben${akte ? ' zu dieser Akte' : ''}. Rückfragen des Juristen-Teams kommen per E-Mail aufs Handy und stehen hier.</div>`;
+  if (!liste.length) h += `<div class="cl-leer">Noch keine Aufgaben${akte ? ' zu dieser Akte' : ''}. ${OHNE_RAMICRO ? 'Claude arbeitet sie ab, wenn Sie in der Claude-App „Aufgaben vom RAM-Desk abarbeiten“ schreiben. Rückfragen stehen hier.' : 'Rückfragen des Juristen-Teams kommen per E-Mail aufs Handy und stehen hier.'}</div>`;
   for (const a of liste) h += auftragHtml(a);
   h += `</div>`;
   box.innerHTML = h; box.dataset.akte = akte?.id ?? '';
@@ -2625,3 +2660,6 @@ $('g-ton').onclick = () => zeigeMedien('ton');
 $('g-video').onclick = () => zeigeMedien('video');
 
 ladeAktenliste();
+
+// Briefkopf beim ersten Start (fehlt er, erscheint das Formular)
+setTimeout(pruefeBriefkopf, 1500);

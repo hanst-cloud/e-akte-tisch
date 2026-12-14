@@ -19,6 +19,7 @@ import { stempleDatei, stempelText } from './stempel.mjs';
 import { holeAkte, aktenzeichen, liesRamicroAkte, liesRamicroOrdner, liesRubriken, rubrikListe, ordnerName, istProzessteil } from './ramicro.mjs';
 import { createWriteStream } from 'node:fs';
 import { wordPlan, wordUmwandeln } from './wordblatt.mjs';
+import { liesBriefkopf, briefkopfAnwenden } from './briefkopf.mjs';
 import { pipeline } from 'node:stream/promises';
 const AUSGABE_ORDNER = 'Ausgabe', BEWEIS_ORDNER = 'Beweismittel';
 const KEINE_AKTE = new Set([AUSGABE_ORDNER, BEWEIS_ORDNER, 'Schriftsätze']); // Unterordner einer Akte, keine eigenen Akten
@@ -63,6 +64,9 @@ if ($tisch) { [void][Fenster]::ShowWindow($tisch.MainWindowHandle, 9); [void][Fe
   });
 }
 const EINSTELLUNGEN = () => join(AKTEN, '.e-akte-tisch', 'einstellungen.json');
+// RAMDESK_QUELLE=ordner (Paket zum Weitergeben, 14.12.2026): kein RA-MICRO, kein Abgleich zweier Rechner, keine E-Mail-Rückfragen –
+// Akten kommen aus dem Aktenordner oder per Hineinziehen.
+const OHNE_RAMICRO = process.env.RAMDESK_QUELLE === 'ordner';
 // „Claude in der App“: Hans tippt Aufträge, die eine Claude-Sitzung abarbeitet (offline gesammelt, kein Schlüssel).
 const AUFTRAEGE = () => join(AKTEN, '.e-akte-tisch', 'claude-auftraege.json');
 async function liesAuftraege() {
@@ -369,6 +373,7 @@ setInterval(async () => { try { for (const a of await listeAkten()) await wordBl
 
 // Rubrikname und -farbe in tisch.json wie die aktuelle RA-MICRO-Liste halten (14.12.2026: Farben waren mit vertauschtem Rot/Blau gespeichert)
 async function rubrikenAuffrischen(ordner, zustand) {
+  if (OHNE_RAMICRO) return;
   let liste; try { liste = await liesRubriken(); } catch { return; }
   if (!liste?.size) return; // Laptop: keine RA-MICRO-Daten – gespeicherte Werte bleiben
   let anders = false;
@@ -419,7 +424,21 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const q = (k) => url.searchParams.get(k);
     if (url.pathname === '/api/stand') return json(res, 200, { stand: GESTARTET });
-    if (url.pathname === '/api/akten' && req.method === 'GET') return json(res, 200, { ordner: AKTEN, akten: await listeAkten() });
+    if (url.pathname === '/api/akten' && req.method === 'GET') return json(res, 200, { ordner: AKTEN, akten: await listeAkten(), quelle: OHNE_RAMICRO ? 'ordner' : 'ramicro' });
+    if (url.pathname.startsWith('/api/ramicro/') && OHNE_RAMICRO) return json(res, 404, { fehler: 'In dieser Fassung gibt es keine Verbindung zu RA-MICRO.' });
+    if (url.pathname === '/api/briefkopf' && req.method === 'GET') return json(res, 200, { briefkopf: await liesBriefkopf(EINSTELLUNGEN()) });
+    if (url.pathname === '/api/briefkopf' && req.method === 'PUT') {
+      // beim ersten Start ausgefüllt: { titel, zeilen[] } → einstellungen.json „briefkopf“
+      const b = await jsonKoerper(req, 32 * 1024);
+      const zeilen = (Array.isArray(b.zeilen) ? b.zeilen : []).map((z) => String(z ?? '').slice(0, 120)).slice(0, 12);
+      let e = {}; try { e = JSON.parse(await readFile(EINSTELLUNGEN(), 'utf8')); } catch { /* neu */ }
+      e.briefkopf = { titel: String(b.titel ?? '').slice(0, 120), zeilen };
+      if (!e.briefkopf.titel.trim()) delete e.briefkopf;
+      await mkdir(dirname(EINSTELLUNGEN()), { recursive: true });
+      await writeFile(EINSTELLUNGEN(), JSON.stringify(e, null, 1), 'utf8');
+      await briefkopfAnwenden(EINSTELLUNGEN());
+      return json(res, 200, { ok: true });
+    }
     if (url.pathname === '/api/akte' && req.method === 'GET') return json(res, 200, await ladeAkte(q('id') ?? ''));
     if (url.pathname === '/api/pdf' && req.method === 'GET') {
       const pfad = innerhalb(innerhalb(AKTEN, q('akte') ?? ''), q('datei'));
@@ -600,7 +619,7 @@ const server = http.createServer(async (req, res) => {
           a.status = 'rueckfrage'; delete a.arbeitSeit;
           a.rueckfrage = { frage, zeit: new Date().toISOString() };
           (a.verlauf ??= []).push({ zeit: a.rueckfrage.zeit, frage });
-          if (b.mail !== false) {
+          if (b.mail !== false && !OHNE_RAMICRO) { // Paket: keine E-Mail, Rückfrage steht nur im Kasten
             const m = await schickeRueckfrage(a);
             a.rueckfrage.gemailt = !!m.ok; if (!m.ok) a.rueckfrage.mailFehler = m.fehler; else a.rueckfrage.betreff = m.betreff;
           }
@@ -677,7 +696,7 @@ const server = http.createServer(async (req, res) => {
       let name = `${tag} ${titel || 'Schriftsatz'}.docx`;
       for (let i = 2; await stat(join(ordner, ENTWURF_ORDNER, name)).then(() => true, () => false); i++) name = `${tag} ${titel || 'Schriftsatz'} (${i}).docx`;
       const pfad = join(ordner, ENTWURF_ORDNER, name);
-      await writeFile(pfad, schriftsatzDocx({ kopf, titel, datum: heute }));
+      await writeFile(pfad, schriftsatzDocx({ kopf, titel, datum: heute, briefkopf: await liesBriefkopf(EINSTELLUNGEN()) }));
       if (q('oeffnen') !== 'nein') oeffneMitWindows(pfad);
       return json(res, 200, { datei: name, kopf });
     }
@@ -726,7 +745,7 @@ const server = http.createServer(async (req, res) => {
       let name = `${tag} ${titel || 'Schriftsatz'}.docx`;
       for (let i = 2; await stat(join(ordner, ENTWURF_ORDNER, name)).then(() => true, () => false); i++) name = `${tag} ${titel || 'Schriftsatz'} (${i}).docx`;
       const pfad = join(ordner, ENTWURF_ORDNER, name);
-      await writeFile(pfad, schriftsatzDocx({ kopf, titel, datum: heute, absaetze }));
+      await writeFile(pfad, schriftsatzDocx({ kopf, titel, datum: heute, absaetze, briefkopf: await liesBriefkopf(EINSTELLUNGEN()) }));
       if (q('oeffnen') !== 'nein') oeffneMitWindows(pfad);
       return json(res, 200, { datei: name, kopf, absaetze: absaetze.length });
     }
@@ -802,11 +821,13 @@ const server = http.createServer(async (req, res) => {
 function starteAbgleich() { abgleichen(ORT); }
 let baldTimer = null;
 function bald() { clearTimeout(baldTimer); baldTimer = setTimeout(starteAbgleich, 5000); }
-setTimeout(starteAbgleich, 3000);
 setInterval(eingangAutomatik, 8000); setTimeout(eingangAutomatik, 2000);
-setInterval(() => holeMailAntworten().catch((e) => console.error('Mail-Abruf:', e.message)), 2 * 60 * 1000);
-// Laptop: alle 2 Minuten (im Kanzleinetz hin und zurück), Kanzleirechner: alle 10 Minuten nur Stand melden
-setInterval(starteAbgleich, (ORT.rolle === 'laptop' ? 2 : 10) * 60 * 1000);
+if (!OHNE_RAMICRO) {
+  setTimeout(starteAbgleich, 3000);
+  setInterval(() => holeMailAntworten().catch((e) => console.error('Mail-Abruf:', e.message)), 2 * 60 * 1000);
+  // Laptop: alle 2 Minuten (im Kanzleinetz hin und zurück), Kanzleirechner: alle 10 Minuten nur Stand melden
+  setInterval(starteAbgleich, (ORT.rolle === 'laptop' ? 2 : 10) * 60 * 1000);
+}
 
 // Starter und Verknüpfungen selbst erneuern (14.12.2026): Ist „RAM-Desk einrichten.ps1“ in OneDrive neuer als die letzte
 // Einrichtung dieses Rechners, wird sie still ausgeführt (ohne Neustart). Anlass: K-P hatte noch Starter/Icon vom 13.12. früh.
@@ -830,4 +851,5 @@ function einrichtungPruefen() {
 }
 setTimeout(einrichtungPruefen, 5000);
 
+await briefkopfAnwenden(EINSTELLUNGEN());
 server.listen(PORT, HOST, () => console.log(`RAM-Desk läuft: http://${HOST}:${PORT}  (Akten: ${AKTEN})`));

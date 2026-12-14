@@ -1,4 +1,4 @@
-// Schriftsatz-Entwurf als Word-Datei (.docx) mit Briefkopf von Hans Theisen und Rubrum der Akte.
+// Schriftsatz-Entwurf als Word-Datei (.docx) mit dem Briefkopf der Kanzlei (briefkopf.mjs) und Rubrum der Akte.
 // Ohne npm-Pakete: kleiner ZIP-Schreiber mit node:zlib.
 import { deflateRawSync, crc32 } from 'node:zlib';
 
@@ -53,18 +53,19 @@ const tab = '<w:r><w:tab/></w:r>';
 
 // Absatz-Stile für einen von Claude entworfenen Text (Punkt 5): Fließtext, Überschriften, Antrag (fett)
 const STIL = { fliesstext: 'Fliesstext', ueberschrift1: 'berschrift1', ueberschrift2: 'berschrift2' };
-export function schriftsatzDocx({ kopf, titel, datum = new Date(), absaetze }) {
+export function schriftsatzDocx({ kopf, titel, datum = new Date(), absaetze, briefkopf }) {
   const d2 = datum.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
   const d4 = datum.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const klein = { schrift: 'Arial', gr: 17 };
-  const rechts = ['staatlich anerkannte Gütestelle', 'Wirtschaftsmediator', 'Lehrbeauftragter an der TU Dresden', '',
-    'Bautzner Str. 79', '01099 Dresden', 'Telefon:  0351  418 90 711-0', 'mail:       mail@ra-th.de'];
+  // Briefkopf der Kanzlei; fehlt er, ein neutraler Platzhalter zum Ausfüllen in Word
+  const rechts = briefkopf?.zeilen?.length ? briefkopf.zeilen : ['[Kanzlei]', '', '[Straße Nr.]', '[PLZ Ort]', 'Telefon: [ … ]', 'E-Mail: [ … ]'];
+  const kopfzeile = briefkopf?.titel || '[Name] | Rechtsanwalt';
   const zelle = (w, inhalt) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/></w:tcPr>${inhalt}</w:tc>`;
   const kopfTabelle =
     `<w:tbl><w:tblPr><w:tblW w:w="9356" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>` +
     `<w:tblGrid><w:gridCol w:w="6350"/><w:gridCol w:w="3006"/></w:tblGrid><w:tr>` +
     zelle(6350,
-      absatz(lauf('hans theisen | rechtsanwalt', { schrift: 'Segoe UI Light', gr: 36, abstand: 6 }), { nach: 0 }) +
+      absatz(lauf(kopfzeile, { schrift: 'Segoe UI Light', gr: 36, abstand: 6 }), { nach: 0 }) +
       absatz('', { vor: 900 }) +
       absatz(lauf(kopf.gericht || '…', { b: true, gr: 24 })) +
       absatz('', { vor: 160 }) +
