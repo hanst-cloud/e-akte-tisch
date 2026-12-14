@@ -114,7 +114,7 @@ async function ladeAktenliste(wunsch) {
   sel.innerHTML = '';
   for (const a of r.akten) sel.add(new Option(a.name, a.id));
   if (!r.akten.length) { akte = null; pruefeEingang(); baueKiste(); zeigeHinweis(`Noch keine Akte da.<br>Ziehen Sie ein PDF der Prozessakte hierher<br>oder legen Sie PDFs in den Ordner<br><b>${esc(r.ordner)}</b>.`); return; }
-  const id = wunsch ?? localStorage.getItem('akte');
+  const id = wunsch ?? new URLSearchParams(location.search).get('akte') ?? localStorage.getItem('akte');
   sel.value = r.akten.some((a) => a.id === id) ? id : r.akten[0].id;
   await oeffneAkte(sel.value);
 }
@@ -131,6 +131,12 @@ async function oeffneAkte(id) {
 const dokument = (datei) => akte.dokumente.find((d) => d.datei === datei);
 const unterTeppich = (d) => !!z().dokumente?.[d.datei]?.teppich;
 const anlagenVon = (datei) => akte.dokumente.filter((d) => d.art === 'anlage' && d.parent === datei && !unterTeppich(d));
+/** Alle Blätter, die (auch mehrstufig) unter diesem Blatt liegen – Anlage einer Anlage (14.12.2026) */
+function nachfahren(datei, aus = new Set()) {
+  for (const d of akte.dokumente) if (d.art === 'anlage' && d.parent === datei && !aus.has(d.datei)) { aus.add(d.datei); nachfahren(d.datei, aus); }
+  return aus;
+}
+const istSonderEbene = (id) => id === 'haupt' || id === TEPPICH || id === EXZERPT || id === RELATION;
 const einlagen = () => (z().einlagen ??= []);
 const exzerpt = () => (z().exzerpt ??= []);
 const einlagenIn = (datei, nach) => einlagen().filter((e) => !e.teppich && e.in?.datei === datei && e.in.nach === nach);
@@ -168,7 +174,7 @@ async function verlegeBlatt(datei, ziel) {
   if (ziel === TEPPICH) { if (s.teppich) return; s.teppich = true; }
   else {
     if (ziel === datei) return;
-    if (ziel !== 'haupt' && anlagenVon(datei).length) { alert('Ein Schriftsatz mit eigenen Anlagen kann keine Anlage werden.'); return; }
+    if (ziel !== 'haupt' && nachfahren(datei).has(ziel)) { alert('Ein Blatt kann nicht unter seine eigenen Anlagen gelegt werden.'); return; }
     const neuParent = ziel === 'haupt' ? null : ziel;
     if (!s.teppich && (d.art === 'anlage' ? d.parent : null) === neuParent) return;
     delete s.teppich; s.parent = neuParent;
@@ -195,7 +201,7 @@ function wechsleTisch(id) {
 }
 function schliesseTisch(id) {
   z().offeneTische = (z().offeneTische ?? []).filter((t) => t !== id);
-  if (aktiverTisch === id) aktiverTisch = 'haupt';
+  if (aktiverTisch === id) { const p = dokument(id)?.parent; aktiverTisch = p && z().offeneTische.includes(p) ? p : 'haupt'; }
   z().aktiverTisch = aktiverTisch;
   speichern(); zeichneReiter(); zeichneTisch();
 }
@@ -302,7 +308,7 @@ function baueBlatt(d, g) {
   if (nEin) papier.insertAdjacentHTML('beforeend', `<div class="einlage-marke" title="${nEin} von Ihnen eingelegte${nEin > 1 ? ' Blätter' : 's Blatt'}">📄 ${nEin}</div>`);
   papier.append(lesezeichenReihe(d, s, h, false));
   el.append(papier);
-  const anl = aktiverTisch === 'haupt' ? anlagenVon(d.datei) : [];
+  const anl = aktiverTisch !== TEPPICH && aktiverTisch !== EXZERPT ? anlagenVon(d.datei) : [];
   if (anl.length) {
     const k = document.createElement('button'); k.type = 'button'; k.className = 'klammer';
     k.title = `${anl.length} Anlage${anl.length > 1 ? 'n' : ''} – anklicken öffnet den Anlagentisch`;
@@ -519,7 +525,9 @@ function fuelleZuordnung() {
   $('herkunft-feld').hidden = d.art === 'anlage';
   const sel = $('zuordnung'); sel.innerHTML = '';
   sel.add(new Option('dem Arbeitstisch', 'haupt'));
-  if (!anlagenVon(d.datei).length) for (const s of akte.dokumente.filter((x) => x.art !== 'anlage' && x.datei !== d.datei && !unterTeppich(x))) sel.add(new Option('Anlagentisch: ' + s.titel + (s.datum ? ' (' + deDatum(s.datum) + ')' : ''), s.datei));
+  const unter = nachfahren(d.datei);
+  for (const s of akte.dokumente.filter((x) => x.datei !== d.datei && !unter.has(x.datei) && !unterTeppich(x) && (x.art !== 'anlage' || x.datei === d.parent || (d.art === 'anlage' && x.parent === d.parent) || anlagenVon(x.datei).length)))
+    sel.add(new Option('Anlagentisch: ' + s.titel + (s.datum ? ' (' + deDatum(s.datum) + ')' : '') + (s.art === 'anlage' ? ' – Anlage' : ''), s.datei));
   sel.add(new Option('⤵ der Ebene „Unwichtig“ (weggelegt, nicht gelöscht)', TEPPICH));
   sel.value = unterTeppich(d) ? TEPPICH : d.art === 'anlage' ? d.parent : 'haupt';
 }

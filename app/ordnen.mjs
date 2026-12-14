@@ -34,6 +34,15 @@ export function ordneAkte(infos, zustand) {
     if (p === null) d.art = 'schriftsatz';
     else if (typeof p === 'string' && docs.some((x) => x.datei === p)) { d.art = 'anlage'; d.parent = p; }
   }
+  // Anlage einer Anlage ist erlaubt (14.12.2026) – aber kein Kreis: wer über die Kette bei sich selbst ankommt, liegt auf dem Haupttisch.
+  const nachName = new Map(docs.map((d) => [d.datei, d]));
+  for (const d of docs) {
+    const gesehen = new Set([d.datei]);
+    for (let p = d.parent; p; p = nachName.get(p)?.parent) {
+      if (gesehen.has(p)) { d.art = 'schriftsatz'; d.parent = undefined; break; }
+      gesehen.add(p);
+    }
+  }
   const schriftsaetze = docs.filter((d) => d.art === 'schriftsatz')
     .sort((a, b) => vergleich.compare(a.datum ?? '', b.datum ?? '') || vergleich.compare(a.gruppe ?? '', b.gruppe ?? '') || vergleich.compare(a.datei, b.datei));
   const index = new Map(docs.map((d, i) => [d.datei, i]));

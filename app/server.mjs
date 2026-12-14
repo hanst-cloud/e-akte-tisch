@@ -15,6 +15,7 @@ import { kopfAus, schriftsatzDocx } from './schriftsatz.mjs';
 import { spawn } from 'node:child_process';
 import { abgleichen, liesAlleStaende, RECHNER, bestimmeOrt, letzterAbgleich } from './abgleich.mjs';
 import { baueBuch, bildAlsPdf } from './buch.mjs';
+import { stempleDatei, stempelText } from './stempel.mjs';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 const AUSGABE_ORDNER = 'Ausgabe', BEWEIS_ORDNER = 'Beweismittel';
@@ -361,6 +362,18 @@ const server = http.createServer(async (req, res) => {
       const aktionen = Array.isArray(b) ? b : (b.aktionen ?? []);
       const r = await wendeBefehleAn(ordner, aktionen);
       return json(res, 200, { ok: true, ...r });
+    }
+    if (url.pathname === '/api/claude/stempeln' && req.method === 'POST') {
+      // Anlagenstempel nachholen: {dateien:[{datei, text?}]} – ohne text aus dem Titel („Anlage K1“). Original → .original\ungestempelt\
+      const ordner = innerhalb(AKTEN, q('akte') ?? '');
+      const b = JSON.parse((await koerper(req, 1024 * 1024)).toString('utf8'));
+      const getan = [];
+      for (const e of b.dateien ?? []) {
+        const datei = sauberName(e.datei), text = e.text ?? stempelText(datei.replace(/\.pdf$/i, ''));
+        if (!text) { getan.push({ datei, fehler: 'kein Stempeltext' }); continue; }
+        getan.push(await stempleDatei(ordner, datei, text));
+      }
+      return json(res, 200, { ok: true, getan });
     }
     if (url.pathname === '/api/claude/relation' && req.method === 'POST') {
       // Relationstabelle (Punkt 4) füllen: {rubrum?, zeilen:[…], ersetzen?} – Hans bearbeitet sie danach am Tisch

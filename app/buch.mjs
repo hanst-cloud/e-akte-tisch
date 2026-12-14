@@ -230,7 +230,8 @@ export async function baueBuch(ordner, akte, was) {
     const weg = (d) => !!zd[d.datei]?.teppich;
     const haupt = akte.dokumente.filter((d) => d.art !== 'anlage' && !weg(d));
     const folge = [];
-    for (const h of haupt) { folge.push(h); for (const a of akte.dokumente.filter((a) => a.art === 'anlage' && a.parent === h.datei && !weg(a))) folge.push(a); }
+    const mitAnlagen = (h) => { folge.push(h); for (const a of akte.dokumente.filter((a) => a.art === 'anlage' && a.parent === h.datei && !weg(a))) mitAnlagen(a); };
+    for (const h of haupt) mitAnlagen(h);
     for (const d of akte.dokumente) if (!weg(d) && !folge.includes(d)) folge.push(d);
     const einlagen = (z.einlagen ?? []).filter((e) => !e.teppich && e.in);
     for (const d of folge) {
