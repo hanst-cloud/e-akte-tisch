@@ -1,4 +1,4 @@
-﻿# E-Akte-Tisch prüfen und neu einrichten (Doppelklick auf „E-Akte-Tisch reparieren.cmd“).
+﻿# RAM-Desk (früher E-Akte-Tisch) prüfen und neu einrichten (Doppelklick auf „RAM-Desk reparieren.cmd“).
 # Schreibt das Ergebnis nach „Pruefung\<RECHNER> <Zeit>.txt“ in diesem OneDrive-Ordner, damit Claude es auf dem
 # anderen Rechner lesen kann. Enthält keine Akteninhalte (nur Pfade, Programme, Startmeldungen). Angelegt 13.12.2026.
 $ErrorActionPreference = 'Continue'
@@ -9,17 +9,17 @@ function Notiere($t) { $zeilen.Add([string]$t); Write-Host $t }
 function Port { Get-NetTCPConnection -LocalPort 4811 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 }
 
 Write-Host ''
-Write-Host 'E-Akte-Tisch wird geprüft und neu eingerichtet. Bitte dieses Fenster offen lassen (etwa 1 Minute).' -ForegroundColor Yellow
+Write-Host 'RAM-Desk wird geprüft und neu eingerichtet. Bitte dieses Fenster offen lassen (etwa 1 Minute).' -ForegroundColor Yellow
 Write-Host ''
 Notiere "Rechner: $env:COMPUTERNAME   Zeit: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 Notiere '--- Vorher ---'
 Notiere "Programmordner da: $(Test-Path $ziel)   node.exe da: $(Test-Path "$ziel\app\laufzeit\node.exe")   server.mjs da: $(Test-Path "$ziel\app\server.mjs")"
-Notiere "im-hintergrund-starten.ps1 da: $(Test-Path "$ziel\im-hintergrund-starten.ps1")   Startdatei da: $(Test-Path "$ziel\E-Akte-Tisch starten.cmd")"
+Notiere "im-hintergrund-starten.ps1 da: $(Test-Path "$ziel\im-hintergrund-starten.ps1")   Startdatei da: $(Test-Path "$ziel\RAM-Desk starten.cmd")"
 try {
   $sh = New-Object -ComObject WScript.Shell
-  $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'E-Akte-Tisch.lnk'
+  $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'RAM-Desk.lnk'
   if (Test-Path $lnk) { Notiere "Verknüpfung zeigt auf: $($sh.CreateShortcut($lnk).TargetPath)" } else { Notiere "Verknüpfung fehlt: $lnk" }
-  $auto = Join-Path ([Environment]::GetFolderPath('Startup')) 'E-Akte-Tisch (Hintergrund).lnk'
+  $auto = Join-Path ([Environment]::GetFolderPath('Startup')) 'RAM-Desk (Hintergrund).lnk'
   Notiere "Autostart da: $(Test-Path $auto)"
 } catch { Notiere "Verknüpfung prüfen: $($_.Exception.Message)" }
 $p = Port
@@ -39,7 +39,7 @@ if (Test-Path "$ziel\app\laufzeit\node.exe") { Notiere "node -v: $(& "$ziel\app\
 foreach ($h in $haenger) { Stop-Process -Id $h.ProcessId -Force -ErrorAction SilentlyContinue }
 
 Notiere '--- Neu einrichten ---'
-& powershell -NoProfile -ExecutionPolicy Bypass -File "$hier\E-Akte-Tisch einrichten.ps1" 2>&1 | ForEach-Object { Notiere "$_" }
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$hier\RAM-Desk einrichten.ps1" 2>&1 | ForEach-Object { Notiere "$_" }
 
 $bis = (Get-Date).AddSeconds(15)
 while (-not (Port) -and (Get-Date) -lt $bis) { Start-Sleep -Milliseconds 500 }
@@ -67,7 +67,7 @@ if ($env:E_AKTE_STILL) { return }   # Probelauf durch Claude: keine Meldung, kei
 Add-Type -AssemblyName PresentationFramework
 if ($ok) {
   Start-Process msedge "--app=http://127.0.0.1:4811/?neu=$(Get-Random)"
-  [System.Windows.MessageBox]::Show("Repariert. Der E-Akte-Tisch öffnet sich jetzt.`n`nKünftig wieder über die Verknüpfung 'E-Akte-Tisch' auf der Windows-Oberfläche.", 'E-Akte-Tisch') | Out-Null
+  [System.Windows.MessageBox]::Show("Repariert. RAM-Desk öffnet sich jetzt.`n`nKünftig wieder über die Verknüpfung 'RAM-Desk' auf der Windows-Oberfläche.", 'RAM-Desk') | Out-Null
 } else {
-  [System.Windows.MessageBox]::Show("Das hat noch nicht geklappt.`n`nClaude sieht sich das Prüfergebnis jetzt an. Bitte Claude Bescheid geben.", 'E-Akte-Tisch') | Out-Null
+  [System.Windows.MessageBox]::Show("Das hat noch nicht geklappt.`n`nClaude sieht sich das Prüfergebnis jetzt an. Bitte Claude Bescheid geben.", 'RAM-Desk') | Out-Null
 }

@@ -1,4 +1,4 @@
-// E-Akte-Tisch – Oberfläche
+// RAM-Desk (früher E-Akte-Tisch) – Oberfläche
 // Stand 13.12.2026: Werkzeugkiste auf jeder Ebene, Leser in drei Stufen (aufgeschlagen, Vollbild = halber Bildschirm,
 // ganz groß), Gehe zu, Lesen/Schreiben nebeneinander, Exzerpt, Einlegeblätter, Blattzahlen, Müll, Buch-Ausgabe, Beweismittel.
 import * as pdfjs from './vendor/pdfjs/pdf.min.mjs';

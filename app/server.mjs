@@ -1,4 +1,4 @@
-// Akten-Tisch – kleiner Server (nur Node 22, keine npm-Pakete).
+// RAM-Desk (früher E-Akte-Tisch/Akten-Tisch) – kleiner Server (nur Node 22, keine npm-Pakete).
 // Liefert die Oberfläche, die PDFs einer Akte und speichert den Tischzustand (tisch.json im Aktenordner).
 // Nur auf diesem Rechner erreichbar (127.0.0.1).
 import http from 'node:http';
@@ -50,7 +50,7 @@ $halb = [int]($f.Width / 2)
 $word = $null
 for ($i = 0; $i -lt 40 -and -not $word; $i++) { $word = Get-Process WINWORD -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*${stamm}*' } | Select-Object -First 1; if (-not $word) { Start-Sleep -Milliseconds 500 } }
 if (-not $word) { 'kein Word'; exit }
-$tisch = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'E-Akte-Tisch*' } | Select-Object -First 1
+$tisch = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { ($_.MainWindowTitle -like 'RAM-Desk*' -or $_.MainWindowTitle -like 'E-Akte-Tisch*') } | Select-Object -First 1
 [void][Fenster]::ShowWindow($word.MainWindowHandle, 9)
 [void][Fenster]::SetWindowPos($word.MainWindowHandle, [IntPtr]::Zero, $f.X + $halb, $f.Y, $f.Width - $halb, $f.Height, 0x40)
 if ($tisch) { [void][Fenster]::ShowWindow($tisch.MainWindowHandle, 9); [void][Fenster]::SetWindowPos($tisch.MainWindowHandle, [IntPtr]::Zero, $f.X, $f.Y, $halb, $f.Height, 0x40) }
@@ -602,4 +602,26 @@ setInterval(eingangAutomatik, 8000); setTimeout(eingangAutomatik, 2000);
 // Laptop: alle 2 Minuten (im Kanzleinetz hin und zurück), Kanzleirechner: alle 10 Minuten nur Stand melden
 setInterval(starteAbgleich, (ORT.rolle === 'laptop' ? 2 : 10) * 60 * 1000);
 
-server.listen(PORT, HOST, () => console.log(`Akten-Tisch läuft: http://${HOST}:${PORT}  (Akten: ${AKTEN})`));
+// Starter und Verknüpfungen selbst erneuern (14.12.2026): Ist „RAM-Desk einrichten.ps1“ in OneDrive neuer als die letzte
+// Einrichtung dieses Rechners, wird sie still ausgeführt (ohne Neustart). Anlass: K-P hatte noch Starter/Icon vom 13.12. früh.
+function einrichtungPruefen() {
+  if (process.platform !== 'win32' || process.env.PORT || process.env.AKTEN_DIR) return; // nur der echte Tisch, nicht Probeserver
+  const programm = resolve(HIER, '..');
+  if (!/E-Akte-Tisch-Programm$/i.test(programm)) return; // läuft nicht aus dem fest eingerichteten Programmordner
+  const od = process.env.OneDriveCommercial ?? process.env.OneDrive; if (!od) return;
+  const skript = join(od, 'A Claude', 'Apps', 'E-Akte-Tisch', 'RAM-Desk einrichten.ps1');
+  (async () => {
+    try {
+      const s = await stat(skript);
+      let bisher = 0; try { bisher = Date.parse((await readFile(join(programm, 'eingerichtet.txt'), 'utf8')).replace(/^\uFEFF/, '').trim()) || 0; } catch { /* nie */ }
+      if (s.mtimeMs <= bisher + 1000) return;
+      console.log('Einrichtung ist neuer – Starter und Verknüpfungen werden erneuert');
+      const p = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', skript, '-OhneNeustart'], { windowsHide: true });
+      let aus = ''; p.stdout.on('data', (d) => (aus += d)); p.stderr.on('data', (d) => (aus += d));
+      p.on('close', (c) => console.log(`Einrichtung erneuert (Code ${c}): ${aus.trim().slice(-300)}`));
+    } catch { /* OneDrive nicht da – nichts tun */ }
+  })();
+}
+setTimeout(einrichtungPruefen, 5000);
+
+server.listen(PORT, HOST, () => console.log(`RAM-Desk läuft: http://${HOST}:${PORT}  (Akten: ${AKTEN})`));

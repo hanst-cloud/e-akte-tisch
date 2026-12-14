@@ -206,7 +206,7 @@ function inhaltsverzeichnis(doc, eintraege) {
 export async function baueBuch(ordner, akte, was) {
   const z = akte.zustand ?? {}; const zd = z.dokumente ?? {};
   const doc = await PDFDocument.create();
-  doc.setTitle(`${was === 'exzerpt' ? 'Exzerpt' : 'Akte'} ${akte.name}`); doc.setCreator('E-Akte-Tisch'); doc.setProducer('E-Akte-Tisch');
+  doc.setTitle(`${was === 'exzerpt' ? 'Exzerpt' : 'Akte'} ${akte.name}`); doc.setCreator('RAM-Desk'); doc.setProducer('RAM-Desk');
   const fonts = { normal: await doc.embedFont(StandardFonts.Helvetica), fett: await doc.embedFont(StandardFonts.HelveticaBold) };
   const sauber = bereinige(fonts.fett);
   const quellen = new Map();
@@ -272,7 +272,7 @@ export async function baueBuch(ordner, akte, was) {
 /** Standbild bzw. Foto als eine PDF-Seite (A4, hoch oder quer), darunter, woher es stammt */
 export async function bildAlsPdf(jpeg, unterschrift) {
   const doc = await PDFDocument.create();
-  doc.setCreator('E-Akte-Tisch'); doc.setProducer('E-Akte-Tisch');
+  doc.setCreator('RAM-Desk'); doc.setProducer('RAM-Desk');
   const bild = await doc.embedJpg(jpeg);
   const quer = bild.width > bild.height;
   const [W, H] = quer ? [841.89, 595.28] : [595.28, 841.89];
