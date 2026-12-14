@@ -18,6 +18,7 @@ import { baueBuch, bildAlsPdf } from './buch.mjs';
 import { stempleDatei, stempelText } from './stempel.mjs';
 import { holeAkte, aktenzeichen, liesRamicroAkte, liesRamicroOrdner, liesRubriken, ordnerName, istProzessteil } from './ramicro.mjs';
 import { createWriteStream } from 'node:fs';
+import { wordPlan, wordUmwandeln } from './wordblatt.mjs';
 import { pipeline } from 'node:stream/promises';
 const AUSGABE_ORDNER = 'Ausgabe', BEWEIS_ORDNER = 'Beweismittel';
 const KEINE_AKTE = new Set([AUSGABE_ORDNER, BEWEIS_ORDNER, 'Schriftsätze']); // Unterordner einer Akte, keine eigenen Akten
@@ -352,11 +353,25 @@ async function textVon(pfad) {
   return text;
 }
 
+// Word-Blätter (Hans 14.12.2026): .docx in „Schriftsätze“ liegen als Blatt auf dem Tisch und ziehen nach Änderungen nach
+async function wordBlaetter(id) {
+  const ordner = innerhalb(AKTEN, id);
+  const zustand = await liesZustand(ordner);
+  const { auftraege, geaendert } = await wordPlan(ordner, zustand);
+  if (geaendert) await schreibZustand(ordner, zustand);
+  wordUmwandeln(ordner, auftraege, async (blaetter) => {
+    for (const b of blaetter) eingangErledigt.push({ datei: b, akte: id, neueAkte: false, zeit: Date.now() }); // offene Fenster laden neu
+    console.log('Word-Blatt:', id, blaetter.join(', '));
+  });
+  return zustand;
+}
+setInterval(async () => { try { for (const a of await listeAkten()) await wordBlaetter(a.id); } catch (e) { console.log('Word-Blätter:', e.message); } }, 45 * 1000);
+
 async function ladeAkte(id) {
   const ordner = innerhalb(AKTEN, id);
+  const zustand = await wordBlaetter(id).catch(() => liesZustand(ordner));
   const dateien = (await readdir(ordner, { withFileTypes: true }))
     .filter((e) => e.isFile() && extname(e.name).toLowerCase() === '.pdf').map((e) => e.name);
-  const zustand = await liesZustand(ordner);
   const infos = [];
   for (const d of dateien) {
     let seiten = 0, gliederung = 0, herkunft = 'gegner';
@@ -404,6 +419,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/zustand' && req.method === 'PUT') {
       const ordner = innerhalb(AKTEN, q('akte') ?? '');
       const zustand = await jsonKoerper(req, 5 * 1024 * 1024);
+      for (const [k, v] of Object.entries((await liesZustand(ordner)).dokumente ?? {})) {
+        if (v?.word && !(zustand.dokumente ??= {})[k]?.word && extname(k).toLowerCase() === '.pdf' && await stat(join(ordner, k)).then(() => true, () => false)) zustand.dokumente[k] = { ...(zustand.dokumente[k] ?? {}), word: v.word, herkunft: zustand.dokumente[k]?.herkunft ?? v.herkunft };
+      }
       await schreibZustand(ordner, zustand);
       if (zustand.mitnehmen || ORT.rolle === 'laptop') bald();
       return json(res, 200, { ok: true });

@@ -49,6 +49,9 @@ function ps(args, zeitMs = 10 * 60 * 1000) {
   });
 }
 
+/** Word → PDF über ramicro.ps1 (eigene Word-Instanz, aus einer Kopie); liste = JSON-Datei [{quelle, ziel}] */
+export const wordNachPdf = (liste, zeitMs) => ps(['-Modus', 'umwandeln', '-Liste', liste], zeitMs);
+
 /** „12/34“, „12-34“, „12_34 …“ → {nr: 12, jahr: 2034} */
 export function aktenzeichen(az) {
   const m = String(az ?? '').trim().match(/^(\d{1,5})\s*[/\-_ ]\s*(\d{2}|\d{4})\b/);

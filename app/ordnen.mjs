@@ -67,5 +67,6 @@ export function ordneAkte(infos, zustand) {
       bezeichnung: z[datei]?.bezeichnung ?? datei.replace(/\.pdf$/i, ''),
       herkunft: z[datei]?.herkunft ?? herkunft, herkunftErkannt: herkunft,
       // Rubrik aus RA-MICRO (Nummer, Name, Farbe), falls die Akte von dort geholt wurde
+      word: z[datei]?.word ?? null, // Word-Blatt: zugehörige .docx in „Schriftsätze“
       rubrik: z[datei]?.rubrik ?? null, rubrikName: z[datei]?.rubrikName ?? null, rubrikFarbe: z[datei]?.rubrikFarbe ?? null }));
 }

@@ -120,6 +120,7 @@ async function ladeAktenliste(wunsch) {
 }
 async function oeffneAkte(id) {
   akte = await (await fetch(`/api/akte?id=${encodeURIComponent(id)}`)).json();
+  for (const d of akte.dokumente) if (d.word) pdfCache.delete(akte.id + '|' + d.datei); // Word-Blatt kann sich geändert haben
   localStorage.setItem('akte', id);
   const at = z().aktiverTisch;
   aktiverTisch = at && (at === 'haupt' || at === TEPPICH || at === EXZERPT || at === RELATION || akte.dokumente.some((d) => d.datei === at)) ? at : 'haupt';
@@ -334,6 +335,14 @@ function baueBlatt(d, g) {
     r.innerHTML = `<span class="rf" style="background:${esc(d.rubrikFarbe ?? 'transparent')}"></span>${esc(d.rubrik)} · ${esc(d.rubrikName ?? 'Rubrik ' + d.rubrik)}`;
     el.querySelector('.beschriftung').append(r);
     if (!von && d.rubrikFarbe && d.art !== 'anlage') { el.classList.add('von-rubrik'); el.style.setProperty('--rubrik', d.rubrikFarbe); }
+  }
+  if (d.word) { // Word-Blatt (14.12.2026): echte Word-Datei, das Blatt zeigt den gespeicherten Stand
+    const w = document.createElement('button'); w.type = 'button'; w.className = 'word-marke';
+    w.title = 'Word-Datei – anklicken öffnet sie in Word. Nach dem Speichern zeigt das Blatt den neuen Stand (nach etwa einer Minute). Auf dem Laptop genauso.';
+    w.innerHTML = '<b>W</b> In Word bearbeiten';
+    w.onpointerdown = (e) => e.stopPropagation();
+    w.onclick = (e) => { e.stopPropagation(); oeffneWord(d.word); };
+    el.querySelector('.beschriftung').append(w);
   }
   if (aktiverTisch === TEPPICH) eckKnopf(el, 'zurueck', 'Zurückholen – das Blatt kommt wieder dorthin, wo es lag', () => holeAusDemMuell(d.datei));
   else eckKnopf(el, 'weg', 'Unwichtig – zur Seite legen (nichts wird gelöscht, Sie können es zurückholen)', () => legeWeg(d.datei));
@@ -1152,6 +1161,8 @@ function baueKiste() {
     if (ex) h += kw('k-exz-raus', 'exzerpt', 'Aus dem Exzerpt', 'Diese Seite aus dem Exzerpt nehmen (das Dokument bleibt unverändert)');
     else if (dok) h += `<div class="kw-reihe eng">${kw('k-exzerpt', 'exzerpt', 'Ins Exzerpt', 'Diese Seite ins Exzerpt legen (mit Stempel: Dokument und Seite)')}<button type="button" class="kw kw-mehr" id="k-exzerpt-mehr" title="Mehrere Seiten auf einmal ins Exzerpt">${ikon('mehr')}</button></div>`;
     if (dok && einl) h += kw('k-einlage', 'einlage', 'Eingelegtes Blatt', 'Dieses von Ihnen eingelegte Blatt herausnehmen oder zur Seite legen');
+    const wDok = dok && eintrag()?.datei ? dokument(eintrag().datei) : null;
+    if (wDok?.word) h += kw('k-word', 'schreiben', 'In Word bearbeiten', 'Dieses Blatt ist eine Word-Datei: in Word öffnen und weiterschreiben. Nach dem Speichern zeigt das Blatt den neuen Stand.');
     if (dok) h += kw('k-blatt', 'blatt', 'Blattzahlen', 'Paginierung: Blattzahlen anzeigen und von Hand berichtigen (z. B. Ermittlungsakte)');
     if (e === 'e1') h += kw('k-vollbild', 'vollbild', 'Vollbild', 'Größer lesen: halber Bildschirm, alle Seiten zum Durchscrollen');
     if (e === 'e2') h += kw('k-vollbild', 'vollbild', 'Vollbild', 'Ganz groß: volle Breite');
@@ -1209,6 +1220,7 @@ function bindeKiste() {
   an('k-exz-raus', () => { const e = eintrag(); if (e?.exzerpt) nimmAusExzerpt(e.exzerpt); });
   an('k-einlage', () => zeigeEinlageWahl());
   an('k-blatt', () => zeigeBlattzahlen());
+  an('k-word', () => { const d = dokument(eintrag()?.datei); if (d?.word) oeffneWord(d.word); });
   an('k-vollbild', () => setzeStufe(L.stufe === 1 ? 2 : 3));
   an('k-verkleinern', () => setzeStufe(2));
   an('k-minimieren', () => setzeStufe(1));
@@ -2168,35 +2180,55 @@ for (const b of $('fw-kiste').children) b.onclick = () => {
   baueKiste(); zeichneDesign();
 };
 $('design-knopf').onclick = () => { const d = $('design'); d.hidden = !d.hidden; if (!d.hidden) zeichneDesign(); };
+async function oeffneWord(name) {
+  const r = await fetch(`/api/oeffnen?akte=${encodeURIComponent(akte.id)}&datei=${encodeURIComponent(name)}`, { method: 'POST' });
+  zeigeMeldung(r.ok ? 'Word öffnet sich. Nach dem Speichern zeigt das Blatt den neuen Stand (nach etwa einer Minute).' : 'Die Word-Datei wurde nicht gefunden.');
+}
 // ---------- Akte aus RA-MICRO holen (14.12.2026) ----------
 $('holen-knopf').onclick = () => {
   const h = $('holen'); h.hidden = !h.hidden; if (h.hidden) return;
   const nr = /^(\d{1,4})[-_/](\d{2})(?![\d-])/.exec(akte?.id ?? '');
   if (!$('holen-az').value && nr) $('holen-az').value = `${nr[1]}/${nr[2]}`;
   holenZuruecksetzen(); $('holen-az').focus(); $('holen-az').select();
+  if (AZ_FERTIG.test($('holen-az').value.trim())) zeigeHolenOrdner($('holen-az').value.trim());
 };
+// Hans 14.12.: Ordner gleich beim Aktenzeichen wählen – sobald ein vollständiges Aktenzeichen dasteht, erscheinen die Ordner
+const AZ_FERTIG = /^\d{1,4}\s*[/-]\s*\d{2}(\d{2})?$/;
+let holenUhr = 0;
+async function zeigeHolenOrdner(az) {
+  const k = $('holen-los');
+  k.textContent = 'RA-MICRO wird gelesen …'; $('holen-ergebnis').innerHTML = '';
+  $('holen-ordner').innerHTML = '<div class="ho-kopf">Ordner der Akte werden gelesen …</div>';
+  const r = await (await fetch('/api/ramicro/ordner?az=' + encodeURIComponent(az))).json();
+  if ($('holen-az').value.trim() !== az) return; // inzwischen weitergetippt
+  if (typeof r.fehler === 'string') { $('holen-ordner').innerHTML = ''; $('holen-ergebnis').innerHTML = `<span class="f">${esc(r.fehler)}</span>`; k.textContent = 'Ordner zeigen'; return; }
+  const voll = r.ordner.filter((o) => o.dokumente);
+  const prozess = voll.find((o) => o.name === 'Prozessteil');
+  // vorangekreuzt: der Prozessteil; ist er leer, alle Ordner mit Dokumenten
+  const vorwahl = (o) => o.dokumente && (prozess ? o === prozess : true);
+  let h = `<div class="ho-kopf"><b>${esc(r.akte.nummer)}</b> ${esc(r.akte.kurz ?? '')} – welche Ordner? <a href="#" id="ho-alle">alle ankreuzen</a></div>`;
+  for (const o of r.ordner) {
+    const leer = !o.dokumente;
+    h += `<label class="ho-zeile${leer ? ' leer' : ''}"><input type="checkbox" value="${esc(o.name)}"${leer ? ' disabled' : ''}${vorwahl(o) ? ' checked' : ''}>`;
+    h += `<span>${esc(o.name)}</span><i>${o.dokumente ? o.dokumente + ' Dok.' : 'leer'}${o.liegt ? ' · liegt schon auf dem Tisch' : ''}</i></label>`;
+  }
+  $('holen-ordner').innerHTML = h; holenOrdnerFuer = az; k.textContent = 'Angekreuzte Ordner holen';
+  $('ho-alle').onclick = (e) => { e.preventDefault(); for (const c of $('holen-ordner').querySelectorAll('input:not(:disabled)')) c.checked = true; };
+}
 // Schritt 1: Aktenzeichen → Ordnerliste aus RA-MICRO (mit Zahl der Dokumente); Schritt 2: angekreuzte Ordner holen
 let holenOrdnerFuer = '';
 function holenZuruecksetzen() { holenOrdnerFuer = ''; $('holen-ordner').innerHTML = ''; $('holen-ergebnis').innerHTML = ''; $('holen-los').textContent = 'Ordner zeigen'; }
-$('holen-az').oninput = holenZuruecksetzen;
+$('holen-az').oninput = () => {
+  holenZuruecksetzen(); clearTimeout(holenUhr);
+  const az = $('holen-az').value.trim();
+  if (AZ_FERTIG.test(az)) holenUhr = setTimeout(() => zeigeHolenOrdner(az).catch((e) => { $('holen-ergebnis').innerHTML = `<span class="f">${esc(e.message)}</span>`; }), 500);
+};
 $('holen-az').onkeydown = (e) => { if (e.key === 'Enter') $('holen-los').click(); };
 $('holen-los').onclick = async () => {
   const az = $('holen-az').value.trim(); if (!az) return;
   const k = $('holen-los'); k.disabled = true;
   try {
-    if (holenOrdnerFuer !== az) {
-      k.textContent = 'RA-MICRO wird gelesen …'; $('holen-ergebnis').innerHTML = '';
-      const r = await (await fetch('/api/ramicro/ordner?az=' + encodeURIComponent(az))).json();
-      if (typeof r.fehler === 'string') { $('holen-ergebnis').innerHTML = `<span class="f">${esc(r.fehler)}</span>`; k.textContent = 'Ordner zeigen'; return; }
-      let h = `<div class="ho-kopf"><b>${esc(r.akte.nummer)}</b> ${esc(r.akte.kurz ?? '')} – welche Ordner?</div>`;
-      for (const o of r.ordner) {
-        const leer = !o.dokumente;
-        h += `<label class="ho-zeile${leer ? ' leer' : ''}"><input type="checkbox" value="${esc(o.name)}"${leer ? ' disabled' : ''}${!leer && o.name === 'Prozessteil' ? ' checked' : ''}>`;
-        h += `<span>${esc(o.name)}</span><i>${o.dokumente ? o.dokumente + ' Dok.' : 'leer'}${o.liegt ? ' · liegt schon auf dem Tisch' : ''}</i></label>`;
-      }
-      $('holen-ordner').innerHTML = h; holenOrdnerFuer = az; k.textContent = 'Holen';
-      return;
-    }
+    if (holenOrdnerFuer !== az) { await zeigeHolenOrdner(az); return; }
     const ordner = [...$('holen-ordner').querySelectorAll('input:checked')].map((c) => c.value);
     if (!ordner.length) { $('holen-ergebnis').innerHTML = '<span class="f">Bitte mindestens einen Ordner ankreuzen.</span>'; return; }
     k.textContent = 'Wird geholt …';
@@ -2214,7 +2246,7 @@ $('holen-los').onclick = async () => {
     holenOrdnerFuer = ''; k.textContent = 'Ordner zeigen';
     await ladeAktenliste(r.id);
   } catch (e) { $('holen-ergebnis').innerHTML = `<span class="f">${esc(e.message)}</span>`; }
-  finally { k.disabled = false; if (k.textContent.endsWith('…')) k.textContent = holenOrdnerFuer ? 'Holen' : 'Ordner zeigen'; }
+  finally { k.disabled = false; if (k.textContent.endsWith('…')) k.textContent = holenOrdnerFuer ? 'Angekreuzte Ordner holen' : 'Ordner zeigen'; }
 };
 function legeNebenKiste(el) {
   const k = $('kiste').getBoundingClientRect();
