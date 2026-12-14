@@ -261,7 +261,7 @@ function zeichneTisch() {
   platte.style.width = (maxX * g + BREITE * g + 400) + 'px';
   platte.style.height = (maxY * g + BREITE * VERHAELTNIS * g + 300) + 'px';
   zeigeBlock(); baueKiste();
-  $('geraete').hidden = !akte || aktiverTisch !== 'haupt' || offen() || !$('mitschrift').hidden;
+  $('geraete').hidden = !akte || aktiverTisch !== 'haupt' || offen() || !$('mitschrift').hidden; if (!$('geraete').hidden && $('aufgaben') && $('aufgaben').dataset.akte !== akte.id) zeichneClaude();
 }
 
 const KLAMMER_SVG = `<svg viewBox="0 0 40 70" aria-hidden="true"><path d="M14 58 V14 a8 8 0 0 1 16 0 V52 a12 12 0 0 1 -24 0 V20" fill="none" stroke="#e8e8e8" stroke-width="4.5" stroke-linecap="round"/><path d="M14 58 V14 a8 8 0 0 1 16 0 V52 a12 12 0 0 1 -24 0 V20" fill="none" stroke="#c0392b" stroke-width="2.5" stroke-linecap="round"/></svg>`;
@@ -1124,7 +1124,7 @@ function baueKiste() {
     else if (aktiverTisch !== TEPPICH) h += kw('k-buch', 'buch', 'Akte als Buch', 'Die ganze Akte wieder zu einer PDF-Datei zusammenfügen – mit allem, was Sie bearbeitet haben');
     if (aktiverTisch !== TEPPICH && aktiverTisch !== EXZERPT) h += kw('k-unwichtig', 'unwichtig', 'Unwichtig', 'Ganze Dokumente, die Sie nicht brauchen, zur Seite legen – auf die Ebene „Unwichtig“. Nichts wird gelöscht.', wegModus ? 'an' : '');
     h += kw('mitnehmen', 'koffer', 'Mitnehmen', 'Diese Akte fest auf alle Rechner holen (z. B. Laptop für den Gerichtstermin)', 'mitnehmen');
-    h += kw('k-claude', 'claude', 'Claude-Auftrag', 'Einen Auftrag für Claude eintippen (z. B. „AST1 zerlegen“, „Exzerpt der Anlagen“). Wird gesammelt; Claude arbeitet ihn ab.');
+    h += kw('k-claude', 'claude', 'Aufgaben', 'Dem Juristen-Team eine Aufgabe geben (schreiben oder diktieren), z. B. „Erstelle eine relationstechnische Synapse“. Rückfragen kommen aufs Handy.');
   } else {
     const ex = L.quelle?.art === 'exzerpt', dok = L.quelle?.art === 'dok';
     const einl = eintrag()?.art === 'einlage';
@@ -2327,51 +2327,120 @@ async function pruefeEingang() {
 setInterval(pruefeEingang, 10000);
 addEventListener('focus', pruefeEingang);
 
-// ---------- „Claude in der App“: Hans tippt Aufträge, eine Claude-Sitzung arbeitet sie ab (offline gesammelt) ----------
+// ---------- Kasten „Aufgaben“ (14.12.2026): Hans schreibt oder diktiert Aufgaben für das Juristen-Team ----------
+// Liegt über „Ton“ und „Video & Bild“ auf dem Arbeitstisch. Eine Claude-Sitzung startet von selbst und arbeitet sie ab;
+// Rückfragen kommen per E-Mail aufs Handy und stehen hier mit Antwortfeld. Auf anderen Ebenen: dasselbe als bewegliches Feld (#claude).
 let auftraege = [], claudeOffen = false;
-const AUFTRAG_STATUS = { 'offen': '⏳ wartet auf Claude', 'in Arbeit': '⚙ Claude arbeitet daran', 'erledigt': '✓ erledigt', 'abgelehnt': '⨯ nicht gemacht' };
-function zeigeClaude() { claudeOffen = true; zeichneClaude(); pruefeAuftraege(); }
+const AUFTRAG_STATUS = { 'offen': '⏳ wartet', 'in Arbeit': '⚙ Juristen-Team arbeitet', 'rueckfrage': '❓ Rückfrage an Sie', 'erledigt': '✓ erledigt', 'abgelehnt': '⨯ nicht gemacht' };
+const SPRACHE = window.SpeechRecognition || window.webkitSpeechRecognition;
+function zeigeClaude() {
+  if (!$('geraete').hidden && $('auf-text')) { $('auf-text').focus(); $('aufgaben').classList.add('blinken'); setTimeout(() => $('aufgaben').classList.remove('blinken'), 900); return; }
+  claudeOffen = true; zeichneClaude(); pruefeAuftraege();
+}
 function schliesseClaude() { claudeOffen = false; $('claude').hidden = true; }
+const zeitKurz = (z) => new Date(z).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+function auftragListe() {
+  // auf dem Tisch: nur die Aufgaben dieser Akte; ohne Akte alle
+  return auftraege.filter((a) => !akte || a.akte === akte.id || (!a.akte && a.status !== 'erledigt'));
+}
+function auftragHtml(a) {
+  const kl = { erledigt: 'fertig', abgelehnt: 'abgelehnt', 'in Arbeit': 'arbeit', rueckfrage: 'frage' }[a.status] ?? 'offen';
+  let h = `<div class="cl-zeile cl-${kl}">`;
+  h += `<div class="cl-stat">${AUFTRAG_STATUS[a.status] ?? esc(a.status)}<span class="cl-zeit"> · ${zeitKurz(a.zeit)}</span>`;
+  if (a.status === 'offen' || a.status === 'rueckfrage') h += `<button type="button" class="cl-weg" data-id="${esc(a.id)}" title="Aufgabe zurückziehen">✕</button>`;
+  h += `</div><div class="cl-text">${esc(a.text)}</div>`;
+  // Verlauf: jede Rückfrage und jede Antwort von Hans in zeitlicher Folge
+  const verlauf = [...(a.verlauf ?? []).map((v) => ({ zeit: v.zeit, frage: v.frage })), ...(a.antworten ?? []).map((v) => ({ zeit: v.zeit, antwort: v.text, quelle: v.quelle }))]
+    .sort((x, y) => x.zeit.localeCompare(y.zeit));
+  if (!a.verlauf && a.rueckfrage) verlauf.unshift({ zeit: a.rueckfrage.zeit, frage: a.rueckfrage.frage });
+  for (const v of verlauf) {
+    if (v.frage) h += `<div class="cl-frage"><b>Frage:</b> ${esc(v.frage)}</div>`;
+    else h += `<div class="cl-hans"><b>Ihre Antwort${v.quelle === 'e-mail' ? ' (E-Mail)' : v.quelle === 'diktat' ? ' (Diktat)' : ''}:</b> ${esc(v.antwort)}</div>`;
+  }
+  if (a.status === 'rueckfrage') {
+    const r = a.rueckfrage ?? {};
+    h += `<div class="cl-mailstand">${r.gemailt ? '📱 Per E-Mail aufs Handy geschickt – Sie können dort antworten oder hier:' : r.mailFehler ? '⚠ E-Mail ging nicht raus (' + esc(r.mailFehler) + ') – bitte hier antworten:' : 'Bitte hier antworten:'}</div>`;
+    h += `<div class="cl-antwortfeld"><textarea id="ant-${esc(a.id)}" rows="2" placeholder="Ihre Antwort …"></textarea>`;
+    h += `<button type="button" class="haupt cl-antworten" data-id="${esc(a.id)}">Antworten</button></div>`;
+  }
+  if (a.antwort) h += `<div class="cl-antwort">${esc(a.antwort)}</div>`;
+  return h + `</div>`;
+}
+/** Eingabe (Textfeld, Diktieren, Abschicken) + Liste in einen Behälter zeichnen; vid = Vorsilbe der Element-Kennungen */
+function zeichneAufgabenIn(box, vid, mitKopf) {
+  // Eingaben retten (die Liste wird alle 10 s neu gezeichnet)
+  const merk = {}; box.querySelectorAll('textarea').forEach((t) => { merk[t.id] = t.value; });
+  const fokus = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : null;
+  const liste = auftragListe();
+  let h = mitKopf ? `<div class="cl-kopf" id="cl-griff"><b>Aufgaben an das Juristen-Team</b><button type="button" id="cl-zu" title="Schließen">✕</button></div>`
+    : `<div class="auf-kopf"><b>Aufgaben</b><span>an das Juristen-Team</span></div>`;
+  h += `<div class="cl-eingabe"><textarea id="${vid}-text" rows="2" placeholder="Aufgabe schreiben oder diktieren … z. B. „Erstelle eine relationstechnische Synapse“"></textarea></div>`;
+  h += `<div class="auf-knoepfe">`;
+  if (SPRACHE) h += `<button type="button" class="auf-mikro" id="${vid}-mikro" title="Diktieren: anklicken, sprechen, nochmal anklicken zum Beenden. Hinweis: Edge schickt die Sprache dafür an Microsoft (Internet), um sie in Text umzuwandeln.">🎤 Diktieren</button>`;
+  h += `<button type="button" id="${vid}-ab" class="haupt">Abschicken</button></div>`;
+  h += `<div class="cl-liste">`;
+  if (!liste.length) h += `<div class="cl-leer">Noch keine Aufgaben${akte ? ' zu dieser Akte' : ''}. Rückfragen des Juristen-Teams kommen per E-Mail aufs Handy und stehen hier.</div>`;
+  for (const a of liste) h += auftragHtml(a);
+  h += `</div>`;
+  box.innerHTML = h; box.dataset.akte = akte?.id ?? '';
+  for (const [id, v] of Object.entries(merk)) { const t = document.getElementById(id); if (t && box.contains(t)) t.value = v; }
+  if (fokus && document.getElementById(fokus)) document.getElementById(fokus).focus();
+  const feld = $(vid + '-text');
+  const senden = async () => {
+    const t = feld.value.trim(); if (!t) return;
+    $(vid + '-ab').disabled = true;
+    try {
+      const r = await fetch('/api/auftrag', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t, akte: akte?.id ?? null, quelle: feld.dataset.diktiert ? 'diktat' : 'kasten' }) });
+      const j = await r.json(); if (!r.ok) throw new Error(j.fehler);
+      feld.value = ''; delete feld.dataset.diktiert; await pruefeAuftraege(true);
+    } catch (err) { alert('Das hat nicht geklappt: ' + err.message); }
+    const ab = $(vid + '-ab'); if (ab) ab.disabled = false;
+  };
+  $(vid + '-ab').onclick = senden;
+  feld.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); senden(); } };
+  if (SPRACHE) $(vid + '-mikro').onclick = () => diktiere(feld, $(vid + '-mikro'));
+  box.querySelectorAll('.cl-weg').forEach((b) => b.onclick = async () => {
+    if (!confirm('Diese Aufgabe zurückziehen?')) return;
+    await fetch('/api/auftrag', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.dataset.id, status: 'abgelehnt', antwort: 'Von Hans zurückgezogen.' }) });
+    await pruefeAuftraege(true);
+  });
+  box.querySelectorAll('.cl-antworten').forEach((b) => b.onclick = async () => {
+    const t = document.getElementById('ant-' + b.dataset.id); const text = t?.value.trim(); if (!text) { t?.focus(); return; }
+    b.disabled = true;
+    const r = await fetch('/api/juristen/antwort', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.dataset.id, text, quelle: 'kasten' }) });
+    if (!r.ok) { alert('Die Antwort kam nicht an.'); b.disabled = false; return; }
+    t.value = ''; await pruefeAuftraege(true);
+  });
+}
+// Diktieren über die Spracherkennung von Edge (Deutsch). Erkannter Text wird angehängt.
+let diktat = null;
+function diktiere(feld, knopf) {
+  if (diktat) { diktat.stop(); return; }
+  const s = new SPRACHE(); s.lang = 'de-DE'; s.continuous = true; s.interimResults = true;
+  const anfang = feld.value ? feld.value.replace(/\s*$/, ' ') : '';
+  let fertig = '';
+  s.onresult = (e) => {
+    let zwischen = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) fertig += e.results[i][0].transcript.trim() + ' ';
+      else zwischen += e.results[i][0].transcript;
+    }
+    feld.value = anfang + fertig + zwischen; feld.dataset.diktiert = '1';
+  };
+  s.onerror = (e) => { if (e.error === 'not-allowed') alert('Das Mikrofon ist nicht freigegeben. Bitte oben in der Adressleiste das Mikrofon erlauben.'); else if (e.error !== 'no-speech' && e.error !== 'aborted') alert('Diktieren ging nicht (' + e.error + ').'); };
+  s.onend = () => { diktat = null; knopf.classList.remove('an'); knopf.textContent = '🎤 Diktieren'; feld.value = feld.value.trim(); };
+  diktat = s; knopf.classList.add('an'); knopf.textContent = '⏹ Fertig diktiert';
+  try { s.start(); } catch { diktat = null; }
+}
 function zeichneClaude() {
+  // Kasten auf dem Arbeitstisch (immer, wenn Ton/Video sichtbar sind)
+  const k = $('aufgaben'); if (k && !(diktat && k.contains(document.activeElement))) zeichneAufgabenIn(k, 'auf', false);
   const box = $('claude');
   if (!claudeOffen) { box.hidden = true; return; }
-  const mine = auftraege.filter((a) => !a.akte || !akte || a.akte === akte.id || a.status === 'offen');
-  let h = `<div class="cl-kopf" id="cl-griff"><b>🗣 Claude – Auftrag</b><button type="button" id="cl-zu" title="Schließen">✕</button></div>`;
-  h += `<div class="cl-eingabe"><textarea id="cl-text" rows="2" placeholder="Auftrag für Claude eintippen … z. B. „AST1 zerlegen“ oder „Exzerpt aus allen Anlagen“"></textarea>`;
-  h += `<button type="button" id="cl-ab" class="haupt">Abschicken</button></div>`;
-  h += `<div class="cl-hinweis">Der Auftrag wird gesammelt. Eine Claude-Sitzung arbeitet ihn ab und schreibt die Antwort hierher – nichts geht ins Internet, kein Passwort nötig.</div>`;
-  h += `<div class="cl-liste">`;
-  if (!mine.length) h += `<div class="cl-leer">Noch keine Aufträge.</div>`;
-  for (const a of mine) {
-    const d = new Date(a.zeit);
-    h += `<div class="cl-zeile cl-${a.status === 'erledigt' ? 'fertig' : a.status === 'abgelehnt' ? 'abgelehnt' : a.status === 'in Arbeit' ? 'arbeit' : 'offen'}">`;
-    h += `<div class="cl-stat">${AUFTRAG_STATUS[a.status] ?? a.status}<span class="cl-zeit"> · ${d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>`;
-    if (a.status === 'offen') h += `<button type="button" class="cl-weg" data-id="${esc(a.id)}" title="Auftrag zurückziehen">✕</button>`;
-    h += `</div><div class="cl-text">${esc(a.text)}</div>`;
-    if (a.antwort) h += `<div class="cl-antwort">${esc(a.antwort)}</div>`;
-    h += `</div>`;
-  }
-  h += `</div>`;
-  box.innerHTML = h; box.hidden = false;
+  zeichneAufgabenIn(box, 'cl', true); box.hidden = false;
   const p = JSON.parse(localStorage.getItem('claudeLage') || 'null');
   if (p) { box.style.left = Math.min(innerWidth - 220, p.x) + 'px'; box.style.top = Math.min(innerHeight - 100, Math.max(62, p.y)) + 'px'; }
   $('cl-zu').onclick = schliesseClaude;
-  const senden = async () => {
-    const t = $('cl-text').value.trim(); if (!t) return;
-    $('cl-ab').disabled = true;
-    try {
-      const r = await fetch('/api/auftrag', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t, akte: akte?.id ?? null }) });
-      const j = await r.json(); if (!r.ok) throw new Error(j.fehler);
-      $('cl-text').value = ''; await pruefeAuftraege();
-    } catch (err) { alert('Das hat nicht geklappt: ' + err.message); }
-    $('cl-ab').disabled = false; $('cl-text').focus();
-  };
-  $('cl-ab').onclick = senden;
-  $('cl-text').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); senden(); } };
-  box.querySelectorAll('.cl-weg').forEach((b) => b.onclick = async () => {
-    await fetch('/api/auftrag', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.dataset.id, status: 'abgelehnt', antwort: 'Von Hans zurückgezogen.' }) });
-    await pruefeAuftraege();
-  });
   const griff = $('cl-griff');
   griff.onpointerdown = (e) => {
     if (e.target.closest('button')) return;
@@ -2383,21 +2452,18 @@ function zeichneClaude() {
 }
 function markiereClaudeKnopf() {
   const b = $('k-claude'); if (!b) return;
-  const offen = auftraege.filter((a) => a.status === 'offen').length;
+  const offen = auftraege.filter((a) => a.status === 'rueckfrage').length;   // Zahl = Rückfragen, die auf Hans warten
   let z = b.querySelector('.kw-zahl');
   if (offen) { if (!z) { z = document.createElement('span'); z.className = 'kw-zahl'; b.append(z); } z.textContent = offen; }
   else if (z) z.remove();
 }
 let auftragStand = '';
-async function pruefeAuftraege() {
+async function pruefeAuftraege(sofort) {
   try { const a = await (await fetch('/api/auftraege')).json(); auftraege = a.auftraege ?? []; } catch { return; }
-  const stand = JSON.stringify(auftraege.map((a) => [a.id, a.status, a.antwort ?? ''])) + (akte?.id ?? '');
+  const stand = JSON.stringify(auftraege.map((a) => [a.id, a.status, a.antwort ?? '', a.antworten?.length ?? 0, a.rueckfrage?.zeit ?? '', a.rueckfrage?.gemailt ?? ''])) + (akte?.id ?? '');
   markiereClaudeKnopf();
-  if (!claudeOffen) return;
-  if (stand === auftragStand && !$('claude').hidden) return; auftragStand = stand;
-  const fokus = document.activeElement?.id === 'cl-text' ? $('cl-text').value : null;
+  if (stand === auftragStand && sofort !== true) return; auftragStand = stand;
   zeichneClaude();
-  if (fokus != null) { $('cl-text').value = fokus; $('cl-text').focus(); }
 }
 setInterval(pruefeAuftraege, 10000);
 addEventListener('focus', pruefeAuftraege);

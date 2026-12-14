@@ -121,7 +121,26 @@ button, select, input, textarea { font: inherit; }
 .lz-reihe.gross .lz.hier { outline: 3px solid #fff; }
 
 /* Beweismittel: klare Medienkarten (statt Kassetten-/Videorekorder) */
-.geraete { position: fixed; right: 22px; bottom: 284px; z-index: 15; display: flex; gap: 10px; }
+.geraete { position: fixed; right: 22px; bottom: 284px; z-index: 15; display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.geraete-reihe { display: flex; gap: 10px; }
+/* Kasten „Aufgaben“ (Juristen-Team): so breit wie Ton + Video & Bild zusammen (width 0 + min-width 100 % = nimmt die Breite der Reihe) */
+.aufgaben { width: 0; min-width: 100%; box-sizing: border-box; background: var(--panel); color: var(--text); border: 1px solid var(--rand);
+  border-radius: 12px; box-shadow: var(--schatten); display: flex; flex-direction: column; max-height: max(210px, calc(100vh - 700px)); overflow: hidden; } /* oben bleibt Platz für die Werkzeugkiste */
+.aufgaben.blinken { box-shadow: 0 0 0 3px var(--akzent-2), var(--schatten); }
+.auf-kopf { display: flex; align-items: baseline; gap: 7px; padding: 9px 12px 0; font-size: 13.5px; }
+.auf-kopf span { color: var(--text-3); font-size: 11.5px; }
+.aufgaben .cl-eingabe { padding: 7px 10px 4px; }
+.aufgaben .cl-eingabe textarea { font-size: 13px; padding: 6px 8px; min-height: 38px; }
+.auf-knoepfe, .claude-box .auf-knoepfe { display: flex; gap: 6px; justify-content: flex-end; padding: 2px 10px 8px; }
+.claude-box .auf-knoepfe { padding: 0 14px 10px; }
+.auf-knoepfe button { padding: 5px 11px; border-radius: 8px; border: 1px solid var(--rand); background: var(--bg-2); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.auf-knoepfe button.haupt { border: 0; background: var(--akzent); color: #fff; font-weight: 700; }
+.auf-knoepfe button.haupt:disabled { opacity: .5; cursor: default; }
+.auf-mikro.an { background: var(--gefahr) !important; color: #fff !important; border-color: transparent !important; }
+.aufgaben .cl-liste { max-height: none; flex: 1; min-height: 0; padding: 0 6px 8px; }
+.aufgaben .cl-zeile { padding: 7px 9px; margin: 5px 2px; }
+.aufgaben .cl-text { font-size: 13px; }
+.aufgaben .cl-leer { font-size: 12px; }
 .geraet { display: flex; align-items: center; gap: 9px; border: 1px solid var(--rand); background: var(--panel); cursor: pointer;
   color: var(--text-2); padding: 10px 14px; border-radius: 12px; box-shadow: var(--schatten); font-size: 13px; text-align: left;
   transition: transform .15s, box-shadow .15s, border-color .15s; }
@@ -624,3 +643,14 @@ body.weg-modus .blatt .papier:hover::after { content: "⤵ Unwichtig"; position:
 .holen-los:disabled { opacity: .6; cursor: wait; }
 .holen-ergebnis { margin-top: 10px; font-size: 13.5px; line-height: 1.45; }
 .holen-ergebnis .f { color: #b03a2e; }
+
+/* Rückfrage des Juristen-Teams und Antworten von Hans (Kasten „Aufgaben“ und bewegliches Feld) */
+.cl-zeile.cl-frage { border-left-color: var(--gefahr); background: #fff6ec; }
+.cl-frage { font-size: 13px; margin-top: 6px; padding: 7px 9px; background: #fde8cf; border-radius: 8px; color: #6b3d00; white-space: pre-wrap; word-break: break-word; }
+.cl-hans { font-size: 13px; margin-top: 5px; padding: 6px 9px; background: #eef1f6; border-radius: 8px; white-space: pre-wrap; word-break: break-word; }
+.cl-mailstand { font-size: 11.5px; color: var(--text-2); margin-top: 6px; }
+.cl-antwortfeld { display: flex; gap: 6px; margin-top: 5px; }
+.cl-antwortfeld textarea { flex: 1; font: inherit; font-size: 13px; padding: 5px 7px; border-radius: 7px; border: 1px solid var(--rand); resize: vertical; min-width: 0; }
+.cl-antwortfeld button { border: 0; border-radius: 7px; background: var(--akzent); color: #fff; font-weight: 700; padding: 0 10px; cursor: pointer; font-size: 12.5px; }
+.aufgaben .cl-antwortfeld { flex-direction: column; }
+.aufgaben .cl-antwortfeld button { padding: 5px 10px; align-self: flex-end; }

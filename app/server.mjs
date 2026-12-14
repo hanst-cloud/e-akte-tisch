@@ -73,6 +73,88 @@ async function schreibAuftraege(liste) {
   await writeFile(AUFTRAEGE() + '.neu', JSON.stringify(nur, null, 1), 'utf8');
   await rename(AUFTRAEGE() + '.neu', AUFTRAEGE());
 }
+// JSON-Körper lesen; kommt er nicht als UTF-8 (curl unter Windows schickt Umlaute im Windows-Zeichensatz), als Windows-1252 lesen
+async function jsonKoerper(req, max = 64 * 1024, leerErlaubt = false) {
+  const b = await koerper(req, max);
+  let s; try { s = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { s = new TextDecoder('windows-1252').decode(b); }
+  s = s.replace(/^\uFEFF/, ''); return JSON.parse(s || (leerErlaubt ? '{}' : s));
+}
+// Aufträge nacheinander ändern (Kasten, Claude-Sitzung und E-Mail-Abruf greifen gleichzeitig zu)
+let auftragKette = Promise.resolve();
+function mitAuftraegen(fn) {
+  const p = auftragKette.then(async () => { const l = await liesAuftraege(); const r = await fn(l); await schreibAuftraege(l); return r; });
+  auftragKette = p.catch(() => {});
+  return p;
+}
+// ── Juristen-Team (14.12.2026): Aufgaben aus dem Kasten, Rückfrage aufs Handy per E-Mail, Antwort im Kasten/Diktat/E-Mail ──
+const ARBEIT_FRIST_MIN = 45;                 // so lange darf ein Auftrag „in Arbeit“ sein, dann wird er wieder frei
+const MARKE = (id) => `[RD-${id}]`;           // steht im Betreff der Rückfrage; eine Antwort-Mail mit dieser Marke wird zugeordnet
+const azAus = (akte) => { const m = /(?:^|[\\/])(\d{1,5})-(\d{2})(?:_|\b)/.exec(String(akte ?? '')); return m ? `${Number(m[1])}/${m[2]}` : ''; };
+/** Empfänger der Rückfrage: einstellungen.json „hansMail“, sonst die Adresse aus Günthers nachricht.ps1 (nie im Programmcode). */
+async function hansMail() {
+  try { const e = JSON.parse(await readFile(EINSTELLUNGEN(), 'utf8')); if (e.hansMail) return String(e.hansMail); } catch {}
+  const od = process.env.OneDriveCommercial || process.env.OneDrive || '';
+  try {
+    const t = await readFile(join(od, 'A Claude', 'Günther', 'werkzeuge', 'nachricht.ps1'), 'utf8');
+    const m = /^\s*\$an\s*=\s*'([^']+@[^']+)'/m.exec(t); if (m) return m[1];
+  } catch {}
+  return null;
+}
+function mailPs(args, stdinText) {
+  return new Promise((ok) => {
+    if (process.platform !== 'win32') return ok({ ok: false, fehler: 'E-Mail nur unter Windows (Outlook)' });
+    const p = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(HIER, 'mail.ps1'), ...args], { windowsHide: true });
+    let aus = '', fehl = ''; const t = setTimeout(() => { try { p.kill(); } catch {} }, 90000);
+    p.stdout.on('data', (d) => (aus += d)); p.stderr.on('data', (d) => (fehl += d));
+    p.on('error', () => { clearTimeout(t); ok({ ok: false, fehler: 'PowerShell fehlt' }); });
+    p.on('close', () => { clearTimeout(t); try { ok(JSON.parse(aus.trim().split(/\r?\n/).pop())); } catch { ok({ ok: false, fehler: (fehl || aus).trim().slice(-300) || 'keine Antwort' }); } });
+  });
+}
+async function schickeRueckfrage(a) {
+  const an = await hansMail();
+  if (!an) return { ok: false, fehler: 'keine E-Mail-Adresse (einstellungen.json „hansMail“)' };
+  const az = azAus(a.akte);
+  const kurz = a.rueckfrage.frage.replace(/\s+/g, ' ').slice(0, 60);
+  const betreff = `RAM-Desk: Rückfrage ${az || 'Akte'} – ${kurz}${a.rueckfrage.frage.length > 60 ? '…' : ''} ${MARKE(a.id)}`;
+  const text = [`Rückfrage des Juristen-Teams zu Ihrer Aufgabe im RAM-Desk`, ``,
+    `Akte: ${az || '–'}`, `Ihre Aufgabe: ${a.text}`, ``, `Frage:`, a.rueckfrage.frage, ``,
+    `So antworten Sie (eins genügt):`, `– Auf diese E-Mail antworten (der Betreff muss ${MARKE(a.id)} behalten), oder`,
+    `– im RAM-Desk im Kasten „Aufgaben“ ins Antwortfeld schreiben, oder`,
+    `– diktieren: „Diktat für Günther – RAM-Desk ${az || '<Aktenzeichen>'}: …“.`, ``,
+    `Danach arbeitet das Juristen-Team von selbst weiter.`].join('\r\n');
+  const tmp = join(AKTEN, '.e-akte-tisch', `rueckfrage-${a.id}.txt`);
+  await writeFile(tmp, '﻿' + text, 'utf8');
+  const r = await mailPs(['-Modus', 'senden', '-An', an, '-Betreff', betreff, '-TextDatei', tmp]);
+  await unlink(tmp).catch(() => {});
+  return r.ok ? { ok: true, betreff } : r;
+}
+/** Antwort an einen Auftrag hängen und ihn wieder freigeben (Status „offen“, damit die nächste Sitzung weitermacht). */
+function antwortDazu(a, text, quelle) {
+  (a.antworten ??= []).push({ zeit: new Date().toISOString(), text: String(text).trim().slice(0, 4000), quelle });
+  if (a.status === 'rueckfrage' || a.status === 'erledigt') { a.status = 'offen'; delete a.arbeitSeit; delete a.erledigtZeit; a.versuche = 0; }
+}
+// Antworten per E-Mail abholen: alle 2 Minuten, nur solange eine Rückfrage offen ist (liest nur den Posteingang).
+let mailAbrufLaeuft = false;
+async function holeMailAntworten() {
+  if (mailAbrufLaeuft || process.platform !== 'win32') return;
+  const offen = (await liesAuftraege()).filter((a) => a.status === 'rueckfrage' && a.rueckfrage?.gemailt);
+  if (!offen.length) return;
+  mailAbrufLaeuft = true;
+  try {
+    for (const a of offen) {
+      const r = await mailPs(['-Modus', 'suchen', '-Marke', MARKE(a.id), '-Seit', a.rueckfrage.zeit]);
+      if (!r.ok || !r.antworten?.length) continue;
+      await mitAuftraegen((l) => {
+        const x = l.find((y) => y.id === a.id); if (!x) return;
+        x.mailGelesen ??= [];
+        for (const m of r.antworten.sort((p, q) => p.zeit.localeCompare(q.zeit))) {
+          if (x.mailGelesen.includes(m.eintrag) || !m.text) continue;
+          x.mailGelesen.push(m.eintrag); antwortDazu(x, m.text, 'e-mail');
+        }
+      });
+    }
+  } finally { mailAbrufLaeuft = false; }
+}
 const ENTWURF_ORDNER = 'Schriftsätze';
 // Datei mit dem zuständigen Programm (Word) öffnen – Windows über den Explorer, Mac über „open“
 const oeffneMitWindows = (pfad) => spawn(process.platform === 'darwin' ? 'open' : 'explorer.exe', [pfad], { detached: true, stdio: 'ignore' }).unref();
@@ -319,7 +401,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/zustand' && req.method === 'PUT') {
       const ordner = innerhalb(AKTEN, q('akte') ?? '');
-      const zustand = JSON.parse((await koerper(req, 5 * 1024 * 1024)).toString('utf8'));
+      const zustand = await jsonKoerper(req, 5 * 1024 * 1024);
       await schreibZustand(ordner, zustand);
       if (zustand.mitnehmen || ORT.rolle === 'laptop') bald();
       return json(res, 200, { ok: true });
@@ -359,7 +441,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/claude/anmerkungen' && req.method === 'POST') {
       // Befehle auf Zuruf: Exzerpt, Lesezeichen, Haftnotiz, Markierung (auch „markierung-text“: Server findet die Stelle)
       const ordner = innerhalb(AKTEN, q('akte') ?? '');
-      const b = JSON.parse((await koerper(req, 2 * 1024 * 1024)).toString('utf8'));
+      const b = await jsonKoerper(req, 2 * 1024 * 1024);
       const aktionen = Array.isArray(b) ? b : (b.aktionen ?? []);
       const r = await wendeBefehleAn(ordner, aktionen);
       return json(res, 200, { ok: true, ...r });
@@ -371,7 +453,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/ramicro/holen' && req.method === 'POST') {
       // „Akte holen“: Prozessteil aus RA-MICROs Datenbank auf den Tisch (neue Akte oder Nachholen in die vorhandene)
-      const b = JSON.parse((await koerper(req, 64 * 1024)).toString('utf8') || '{}');
+      const b = await jsonKoerper(req, 64 * 1024, true);
       const a = aktenzeichen(b.az);
       if (!a) return json(res, 400, { fehler: 'Bitte das Aktenzeichen so eingeben: 12/34' });
       const nr = `${a.nr}/${String(a.jahr).slice(2)}`;
@@ -387,7 +469,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/claude/stempeln' && req.method === 'POST') {
       // Anlagenstempel nachholen: {dateien:[{datei, text?}]} – ohne text aus dem Titel („Anlage K1“). Original → .original\ungestempelt\
       const ordner = innerhalb(AKTEN, q('akte') ?? '');
-      const b = JSON.parse((await koerper(req, 1024 * 1024)).toString('utf8'));
+      const b = await jsonKoerper(req, 1024 * 1024);
       const getan = [];
       for (const e of b.dateien ?? []) {
         const datei = sauberName(e.datei), text = e.text ?? stempelText(datei.replace(/\.pdf$/i, ''));
@@ -399,7 +481,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/claude/relation' && req.method === 'POST') {
       // Relationstabelle (Punkt 4) füllen: {rubrum?, zeilen:[…], ersetzen?} – Hans bearbeitet sie danach am Tisch
       const ordner = innerhalb(AKTEN, q('akte') ?? '');
-      const b = JSON.parse((await koerper(req, 2 * 1024 * 1024)).toString('utf8'));
+      const b = await jsonKoerper(req, 2 * 1024 * 1024);
       const r = await setzeRelation(ordner, b);
       return json(res, 200, { ok: true, ...r });
     }
@@ -434,7 +516,7 @@ const server = http.createServer(async (req, res) => {
       try { return json(res, 200, JSON.parse(await readFile(EINSTELLUNGEN(), 'utf8'))); } catch { return json(res, 200, {}); }
     }
     if (url.pathname === '/api/einstellungen' && req.method === 'PUT') {
-      const e = JSON.parse((await koerper(req, 64 * 1024)).toString('utf8'));
+      const e = await jsonKoerper(req, 64 * 1024);
       await mkdir(dirname(EINSTELLUNGEN()), { recursive: true });
       await writeFile(EINSTELLUNGEN(), JSON.stringify(e, null, 1), 'utf8');
       return json(res, 200, { ok: true });
@@ -442,27 +524,74 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/auftraege' && req.method === 'GET') return json(res, 200, { auftraege: await liesAuftraege() });
     if (url.pathname === '/api/auftrag' && req.method === 'POST') {
       // Hans tippt einen Auftrag für Claude. Wird gesammelt; eine Claude-Sitzung arbeitet ihn ab (offline, kein Schlüssel).
-      const b = JSON.parse((await koerper(req, 64 * 1024)).toString('utf8'));
+      const b = await jsonKoerper(req);
       const text = String(b.text ?? '').trim().slice(0, 2000);
       if (!text) return json(res, 400, { fehler: 'Kein Text' });
-      const liste = await liesAuftraege();
       const eintrag = { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), zeit: new Date().toISOString(),
-        akte: b.akte ?? null, text, status: 'offen' };
-      liste.unshift(eintrag);
-      await schreibAuftraege(liste);
+        akte: b.akte ?? null, text, status: 'offen', an: 'juristen', quelle: b.quelle === 'diktat' ? 'diktat' : 'kasten' };
+      await mitAuftraegen((l) => { l.unshift(eintrag); });
       return json(res, 200, { ok: true, auftrag: eintrag });
     }
     if (url.pathname === '/api/auftrag' && req.method === 'PUT') {
-      // Status ändern: von einer Claude-Sitzung (status 'in Arbeit'/'erledigt'/'abgelehnt' + antwort) oder von Hans (zurückziehen)
-      const b = JSON.parse((await koerper(req, 64 * 1024)).toString('utf8'));
-      const liste = await liesAuftraege();
-      const a = liste.find((x) => x.id === b.id);
-      if (!a) return json(res, 404, { fehler: 'Auftrag nicht gefunden' });
-      if (b.status) a.status = String(b.status).slice(0, 20);
-      if (b.antwort != null) a.antwort = String(b.antwort).slice(0, 2000);
-      if (b.status === 'erledigt' || b.status === 'abgelehnt') a.erledigtZeit = new Date().toISOString();
-      await schreibAuftraege(liste);
-      return json(res, 200, { ok: true });
+      // Status ändern: von einer Claude-Sitzung ('in Arbeit'/'erledigt'/'abgelehnt' + antwort, oder 'rueckfrage' + frage)
+      // oder von Hans (zurückziehen = 'abgelehnt')
+      const b = await jsonKoerper(req);
+      const r = await mitAuftraegen(async (l) => {
+        const a = l.find((x) => x.id === b.id);
+        if (!a) return { status: 404, fehler: 'Auftrag nicht gefunden' };
+        if (b.status === 'rueckfrage') {
+          const frage = String(b.frage ?? '').trim().slice(0, 2000);
+          if (!frage) return { status: 400, fehler: 'Rückfrage ohne Frage' };
+          a.status = 'rueckfrage'; delete a.arbeitSeit;
+          a.rueckfrage = { frage, zeit: new Date().toISOString() };
+          (a.verlauf ??= []).push({ zeit: a.rueckfrage.zeit, frage });
+          if (b.mail !== false) {
+            const m = await schickeRueckfrage(a);
+            a.rueckfrage.gemailt = !!m.ok; if (!m.ok) a.rueckfrage.mailFehler = m.fehler; else a.rueckfrage.betreff = m.betreff;
+          }
+          return { status: 200, ok: true, gemailt: a.rueckfrage.gemailt ?? false, mailFehler: a.rueckfrage.mailFehler };
+        }
+        if (b.status) a.status = String(b.status).slice(0, 20);
+        if (a.status !== 'in Arbeit') delete a.arbeitSeit; else a.arbeitSeit ??= new Date().toISOString();
+        if (b.antwort != null) a.antwort = String(b.antwort).slice(0, 4000);
+        if (a.status === 'erledigt' || a.status === 'abgelehnt') a.erledigtZeit = new Date().toISOString();
+        return { status: 200, ok: true };
+      });
+      const { status: st, ...rest } = r; return json(res, st, rest);
+    }
+    if (url.pathname === '/api/juristen/abholen' && req.method === 'POST') {
+      // Für die selbsttätig gestartete Claude-Sitzung: nächsten freien Auftrag holen und als „in Arbeit“ belegen.
+      // Hängt ein Auftrag länger als ARBEIT_FRIST_MIN in Arbeit (Sitzung abgebrochen), wird er wieder frei (höchstens 3 Versuche).
+      const r = await mitAuftraegen((l) => {
+        const jetzt = Date.now();
+        for (const a of l) if (a.status === 'in Arbeit' && a.arbeitSeit && jetzt - Date.parse(a.arbeitSeit) > ARBEIT_FRIST_MIN * 60000) {
+          if ((a.versuche ?? 1) >= 3) { a.status = 'abgelehnt'; a.antwort = 'Dreimal ohne Ergebnis abgebrochen – bitte neu stellen oder Günther fragen.'; a.erledigtZeit = new Date().toISOString(); }
+          else { a.status = 'offen'; delete a.arbeitSeit; }
+        }
+        const frei = l.filter((a) => a.status === 'offen').sort((x, y) => x.zeit.localeCompare(y.zeit))[0];
+        if (!frei) return { leer: true, rueckfragen: l.filter((a) => a.status === 'rueckfrage').length };
+        frei.status = 'in Arbeit'; frei.arbeitSeit = new Date().toISOString(); frei.versuche = (frei.versuche ?? 0) + 1;
+        return { auftrag: frei, aktenzeichen: azAus(frei.akte) };
+      });
+      return json(res, 200, r);
+    }
+    if (url.pathname === '/api/juristen/antwort' && req.method === 'POST') {
+      // Antwort von Hans auf eine Rückfrage: aus dem Kasten (id) oder aus einem Diktat/einer E-Mail über Günther (id oder az).
+      const b = await jsonKoerper(req);
+      const text = String(b.text ?? '').trim();
+      if (!text) return json(res, 400, { fehler: 'Keine Antwort' });
+      const quelle = ['kasten', 'diktat', 'e-mail'].includes(b.quelle) ? b.quelle : 'kasten';
+      const r = await mitAuftraegen((l) => {
+        let a = b.id ? l.find((x) => x.id === b.id) : null;
+        if (!a && b.az) {
+          const az = String(b.az).replace('-', '/').replace(/^0+/, '');
+          a = l.filter((x) => x.status === 'rueckfrage' && azAus(x.akte) === az).sort((x, y) => y.rueckfrage.zeit.localeCompare(x.rueckfrage.zeit))[0];
+        }
+        if (!a) return { status: 404, fehler: 'Keine offene Rückfrage gefunden' };
+        antwortDazu(a, text, quelle);
+        return { status: 200, ok: true, id: a.id };
+      });
+      const { status: st, ...rest } = r; return json(res, st, rest);
     }
     if (url.pathname === '/api/mitnehmen' && req.method === 'GET') {
       const id = q('akte') ?? '';
@@ -526,7 +655,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/claude/schriftsatz' && req.method === 'POST') {
       // Punkt 5: Claude schreibt einen Schriftsatz-Entwurf (Briefkopf/Rubrum wie /api/schriftsatz, Text von Claude).
       const id = q('akte') ?? ''; const ordner = innerhalb(AKTEN, id);
-      const b = JSON.parse((await koerper(req, 4 * 1024 * 1024)).toString('utf8'));
+      const b = await jsonKoerper(req, 4 * 1024 * 1024);
       const titel = String(b.titel ?? '').replace(/[<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
       const absaetze = Array.isArray(b.absaetze) ? b.absaetze.slice(0, 500).map((p) => ({ text: String(p?.text ?? ''), stil: p?.stil })) : [];
       const a = await ladeAkte(id);
@@ -620,6 +749,7 @@ let baldTimer = null;
 function bald() { clearTimeout(baldTimer); baldTimer = setTimeout(starteAbgleich, 5000); }
 setTimeout(starteAbgleich, 3000);
 setInterval(eingangAutomatik, 8000); setTimeout(eingangAutomatik, 2000);
+setInterval(() => holeMailAntworten().catch((e) => console.error('Mail-Abruf:', e.message)), 2 * 60 * 1000);
 // Laptop: alle 2 Minuten (im Kanzleinetz hin und zurück), Kanzleirechner: alle 10 Minuten nur Stand melden
 setInterval(starteAbgleich, (ORT.rolle === 'laptop' ? 2 : 10) * 60 * 1000);
 
