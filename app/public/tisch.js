@@ -2179,7 +2179,23 @@ for (const b of $('fw-kiste').children) b.onclick = () => {
   einstellungen.kiste = b.dataset.k; localStorage.setItem('kistenStil', b.dataset.k); sichereEinstellungen();
   baueKiste(); zeichneDesign();
 };
-$('design-knopf').onclick = () => { const d = $('design'); d.hidden = !d.hidden; if (!d.hidden) zeichneDesign(); };
+$('design-knopf').onclick = () => { const d = $('design'); d.hidden = !d.hidden; if (!d.hidden) { zeichneDesign(); zeichneRubrikLegende(); } };
+// Legende der Rubriken wie in RA-MICRO (14.12.2026): 17 Hauptrubriken in RA-MICRO-Reihenfolge, die übrigen aufklappbar
+async function zeichneRubrikLegende() {
+  const box = $('fw-rubriken');
+  let liste = [];
+  try { liste = (await (await fetch('/api/ramicro/rubriken')).json()).rubriken ?? []; } catch { /* ohne RA-MICRO */ }
+  if (!liste.length) { // Laptop: Rubriken, die in dieser Akte vorkommen
+    const m = new Map(); for (const d of akte?.dokumente ?? []) if (d.rubrik && !m.has(d.rubrik)) m.set(d.rubrik, { nr: d.rubrik, name: d.rubrikName, farbe: d.rubrikFarbe, haupt: true });
+    liste = [...m.values()].sort((a, b) => b.nr.localeCompare(a.nr, 'de', { numeric: true }));
+  }
+  if (!liste.length) { box.hidden = true; return; }
+  const zeile = (r) => `<div class="rl-zeile"><span class="rf" style="background:${esc(r.farbe ?? 'transparent')}"></span><b>${esc(r.nr)}</b> ${esc(r.name ?? '')}</div>`;
+  const haupt = liste.filter((r) => r.haupt), rest = liste.filter((r) => !r.haupt);
+  box.innerHTML = '<div class="fw-kopf">Rubriken (wie in RA-MICRO)</div>' + haupt.map(zeile).join('')
+    + (rest.length ? `<details><summary>weitere ${rest.length} (ältere und seltene)</summary>${rest.map(zeile).join('')}</details>` : '');
+  box.hidden = false;
+}
 async function oeffneWord(name) {
   const r = await fetch(`/api/oeffnen?akte=${encodeURIComponent(akte.id)}&datei=${encodeURIComponent(name)}`, { method: 'POST' });
   zeigeMeldung(r.ok ? 'Word öffnet sich. Nach dem Speichern zeigt das Blatt den neuen Stand (nach etwa einer Minute).' : 'Die Word-Datei wurde nicht gefunden.');

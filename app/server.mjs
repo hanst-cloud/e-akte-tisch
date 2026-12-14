@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process';
 import { abgleichen, liesAlleStaende, RECHNER, bestimmeOrt, letzterAbgleich } from './abgleich.mjs';
 import { baueBuch, bildAlsPdf } from './buch.mjs';
 import { stempleDatei, stempelText } from './stempel.mjs';
-import { holeAkte, aktenzeichen, liesRamicroAkte, liesRamicroOrdner, liesRubriken, ordnerName, istProzessteil } from './ramicro.mjs';
+import { holeAkte, aktenzeichen, liesRamicroAkte, liesRamicroOrdner, liesRubriken, rubrikListe, ordnerName, istProzessteil } from './ramicro.mjs';
 import { createWriteStream } from 'node:fs';
 import { wordPlan, wordUmwandeln } from './wordblatt.mjs';
 import { pipeline } from 'node:stream/promises';
@@ -367,9 +367,21 @@ async function wordBlaetter(id) {
 }
 setInterval(async () => { try { for (const a of await listeAkten()) await wordBlaetter(a.id); } catch (e) { console.log('Word-Blätter:', e.message); } }, 45 * 1000);
 
+// Rubrikname und -farbe in tisch.json wie die aktuelle RA-MICRO-Liste halten (14.12.2026: Farben waren mit vertauschtem Rot/Blau gespeichert)
+async function rubrikenAuffrischen(ordner, zustand) {
+  let liste; try { liste = await liesRubriken(); } catch { return; }
+  if (!liste?.size) return; // Laptop: keine RA-MICRO-Daten – gespeicherte Werte bleiben
+  let anders = false;
+  for (const e of Object.values(zustand.dokumente ?? {})) {
+    const r = e?.rubrik ? liste.get(String(e.rubrik).trim()) : null;
+    if (r && (e.rubrikName !== r.name || e.rubrikFarbe !== r.farbe)) { e.rubrikName = r.name; e.rubrikFarbe = r.farbe; anders = true; }
+  }
+  if (anders) await schreibZustand(ordner, zustand);
+}
 async function ladeAkte(id) {
   const ordner = innerhalb(AKTEN, id);
   const zustand = await wordBlaetter(id).catch(() => liesZustand(ordner));
+  await rubrikenAuffrischen(ordner, zustand);
   const dateien = (await readdir(ordner, { withFileTypes: true }))
     .filter((e) => e.isFile() && extname(e.name).toLowerCase() === '.pdf').map((e) => e.name);
   const infos = [];
@@ -476,7 +488,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ...r, ordner, aufDemTisch: schon });
       } catch (e) { return json(res, 400, { fehler: ramicroFehler(e) }); }
     }
-    if (url.pathname === '/api/ramicro/rubriken' && req.method === 'GET') return json(res, 200, { rubriken: [...(await liesRubriken()).values()] });
+    if (url.pathname === '/api/ramicro/rubriken' && req.method === 'GET') return json(res, 200, { rubriken: await rubrikListe() });
     if (url.pathname === '/api/ramicro/akte' && req.method === 'GET') {
       // Vorschau: was liegt in RA-MICRO im Ordner (Standard Prozessteil)? Nur lesen.
       try { return json(res, 200, await liesRamicroAkte(q('az') ?? '', q('ordner') ?? 'Prozessteil')); }

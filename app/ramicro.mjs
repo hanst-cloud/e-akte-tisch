@@ -63,14 +63,14 @@ export function aktenzeichen(az) {
 export const pruefeRamicro = () => ps(['-Modus', 'pruefen'], 20000);
 
 // ── Rubriken (14.12.2026): RA-MICROs Auswahlliste „Rubriken E-Akte“ = Datei <Daten>\mas\Rubrik.msk
-//    (Zeilen „Kennz<TAB>Beschreibung<TAB>RRRGGGBBB“, Windows-Zeichensatz). Ältere Kennzeichen (KO, UN, FA …) aus Rubrik_alte.msk.txt.
+//    (Zeilen „Kennz<TAB>Beschreibung<TAB>BBBGGGRRR“ – Windows-Farbwert, Blau zuerst! –, Windows-Zeichensatz). Ältere Kennzeichen (KO, UN, FA …) aus Rubrik_alte.msk.txt.
 let rubrikCache = null;
 function liesMsk(text) {
   const m = new Map();
   for (const z of text.split(/\r?\n/)) {
     const [k, name, farbe] = z.split('\t'); if (!k || name == null) continue;
     const f = /^(\d{3})(\d{3})(\d{3})$/.exec((farbe ?? '').trim());
-    m.set(k.trim(), { nr: k.trim(), name: name.replace(/\s+/g, ' ').trim(), farbe: f ? '#' + f.slice(1).map((x) => Number(x).toString(16).padStart(2, '0')).join('') : null });
+    m.set(k.trim(), { nr: k.trim(), name: name.replace(/\s+/g, ' ').trim(), farbe: f ? '#' + [f[3], f[2], f[1]].map((x) => Number(x).toString(16).padStart(2, '0')).join('') : null });
   }
   return m;
 }
@@ -81,6 +81,17 @@ export async function liesRubriken() {
   const liste = new Map([...alt, ...neu]); // aktuelle Liste geht vor
   rubrikCache = { zeit: Date.now(), liste };
   return liste;
+}
+// Die 17 Hauptrubriken in der Reihenfolge der RA-MICRO-Auswahlliste (Hans, 14.12.2026); die übrigen folgen nachrangig.
+export const HAUPTRUBRIKEN = ['95', '94', '85', '84', '75', '74', '65', '64', '55', '45', '44', '43', '35', '34', '33', '25', '15'];
+/** Alle Rubriken als Liste: Hauptrubriken zuerst (RA-MICRO-Reihenfolge), dann die übrigen aktuellen, dann die alten Kennzeichen. */
+export async function rubrikListe() {
+  const m = await liesRubriken();
+  const haupt = HAUPTRUBRIKEN.filter((k) => m.has(k)).map((k) => ({ ...m.get(k), haupt: true }));
+  // übrige: zweistellige Nummern absteigend (99, 98, 97, 14, 13 …), dann die alten Buchstaben-Kennzeichen
+  const rest = [...m.values()].filter((r) => !HAUPTRUBRIKEN.includes(r.nr))
+    .sort((a, b) => (/^\d+$/.test(b.nr) - /^\d+$/.test(a.nr)) || b.nr.localeCompare(a.nr, 'de', { numeric: true }));
+  return [...haupt, ...rest];
 }
 /** Rubrik eines Dokuments: Nummer, Name, Farbe wie in RA-MICRO; unbekannt → das Kennzeichen selbst */
 export async function rubrikInfo(nr) {
